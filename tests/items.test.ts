@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { carConfig } from '../src/config/car';
 import { itemConfig } from '../src/config/items';
-import { pineRidge } from '../src/config/track';
+import { pineRidge, TRACKS } from '../src/config/track';
 import { drawItem, ItemField } from '../src/items/ItemField';
 import { isItemEvent } from '../src/net/protocol';
 import { createCarState, localVelocity, noControls, stepCar } from '../src/physics/carPhysics';
@@ -18,7 +18,8 @@ const wait = (f: ItemField, seconds: number, car = newCar(), progress = 0) => {
 };
 
 describe('item boxes', () => {
-  it('all lie on the road', () => {
+  it.each(TRACKS)('all lie on the road at $name', (track) => {
+    const path = new TrackPath(track);
     const field = new ItemField(path, 'me');
     expect(field.boxes).toHaveLength(16);
     for (const b of field.boxes) expect(Math.abs(path.project(b.x, b.z).lateral)).toBeLessThan(pineRidge.roadHalfWidth - 1);

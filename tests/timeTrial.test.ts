@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pineRidge } from '../src/config/track';
+import { TRACKS } from '../src/config/track';
 import { CarSimulation, STEP } from '../src/race/Simulation';
 import { TimeTrial, type RaceEvent } from '../src/race/TimeTrial';
 import { TrackPath } from '../src/tracks/TrackPath';
@@ -47,8 +47,8 @@ describe('TimeTrial', () => {
 });
 
 describe('full lap', () => {
-  it('can be driven cleanly in a sensible time', () => {
-    const path = new TrackPath(pineRidge);
+  it.each(TRACKS)('of $name can be driven cleanly in a sensible time', (track) => {
+    const path = new TrackPath(track);
     const sim = new CarSimulation(path);
     const race = new TimeTrial(path.length, 3, sim.projection.distance, null);
     let hits = 0;
@@ -56,7 +56,7 @@ describe('full lap', () => {
       if (race.running && sim.step(autopilot(sim)) > 0) hits++;
       race.update(STEP, sim.projection.distance);
     }
-    console.log(`length ${path.length.toFixed(0)} m, best lap ${race.best?.time.toFixed(2)} s`);
+    console.log(`${track.name}: length ${path.length.toFixed(0)} m, best lap ${race.best?.time.toFixed(2)} s`);
     expect(race.lap).toBe(3);
     expect(hits).toBe(0);
     expect(race.best!.time).toBeGreaterThan(30);

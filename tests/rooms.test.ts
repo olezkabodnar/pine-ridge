@@ -89,6 +89,18 @@ describe('rooms', () => {
     expect(friend.count('item')).toBe(1);
   });
 
+  it('lets only the host pick the map, and not during a race', () => {
+    const [host, friend] = party(2);
+    rooms.handle(friend, { t: 'track', id: 'frostpeak' });
+    rooms.handle(host, { t: 'track', id: 'nowhere' });
+    expect(host.room.trackId).toBe('pine-ridge');
+    rooms.handle(host, { t: 'track', id: 'neon-harbor' });
+    expect(friend.room.trackId).toBe('neon-harbor');
+    rooms.handle(host, { t: 'start' });
+    rooms.handle(host, { t: 'track', id: 'frostpeak' });
+    expect(host.room.trackId).toBe('neon-harbor');
+  });
+
   it('shows results when everyone is done, and can race again', () => {
     const [host, friend] = party(2);
     rooms.handle(host, { t: 'start' });

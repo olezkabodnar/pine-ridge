@@ -2,6 +2,7 @@ import {
   BoxGeometry, BufferAttribute, CanvasTexture, CircleGeometry, ConeGeometry, CylinderGeometry, Group, InstancedMesh, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, Object3D, SRGBColorSpace, Vector3, type Scene,
 } from 'three';
+import { TRACKS } from '../config/track';
 import { itemConfig } from '../config/items';
 import { merge, paint } from '../core/geometry';
 import { smoothstep } from '../core/math';
@@ -27,8 +28,8 @@ export class ItemView {
   private readonly item = new Object3D();
   private time = 0;
 
-  constructor(scene: Scene, private readonly path: TrackPath) {
-    const count = itemConfig.rows.length * itemConfig.lanes.length;
+  constructor(scene: Scene, public path: TrackPath) {
+    const count = Math.max(...TRACKS.map((t) => t.itemRows.length)) * itemConfig.lanes.length;
     const material = new MeshStandardMaterial({ map: boxTexture(), roughness: 0.4, emissive: 0x6b4a08, emissiveIntensity: 0.6 });
     this.boxes = new InstancedMesh(new BoxGeometry(1.25, 1.25, 1.25), material, count);
     this.boxes.castShadow = true;
@@ -51,6 +52,7 @@ export class ItemView {
     this.group.visible = true;
     this.time += dt;
 
+    this.boxes.count = field.boxes.length;
     field.boxes.forEach((b, i) => {
       // Boxes pop back up instead of appearing suddenly
       const scale = 1 - smoothstep(0, 0.3, b.returnsIn);

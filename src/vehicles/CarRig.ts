@@ -1,4 +1,8 @@
-import { DoubleSide, IcosahedronGeometry, Mesh, MeshStandardMaterial, type Scene, type Vector3 } from 'three';
+import {
+  AdditiveBlending, BufferAttribute, Color, DoubleSide, IcosahedronGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry,
+  type Scene, type Vector3,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { cssColor, PLAYER_COLORS } from '../config/players';
 import { clamp } from '../core/math';
 import { localVelocity, type CarState, type Controls } from '../physics/carPhysics';
@@ -28,13 +32,15 @@ export class CarRig {
   private readonly smoke: EngineSmoke;
   private readonly tag = createNameTag();
   private readonly bubble = createShield();
+  private readonly beams = createBeams();
   private damage = noDamage();
 
-  constructor(scene: Scene, path: TrackPath, private readonly slot: number) {
+  constructor(scene: Scene, path: TrackPath, night: boolean, private readonly slot: number) {
     this.view = new CarView(scene, path, PLAYER_COLORS[slot]);
     this.tyres = new TyreEffects(scene);
     this.smoke = new EngineSmoke(scene);
-    this.root.add(this.tag.sprite, this.bubble);
+    this.root.add(this.tag.sprite, this.bubble, this.beams);
+    this.beams.visible = night;
     this.setName(null);
   }
 
@@ -44,6 +50,13 @@ export class CarRig {
 
   get pose(): CarPose {
     return this.view.pose;
+  }
+
+  /** Moves the car to another map. */
+  setTrack(path: TrackPath, night: boolean): void {
+    this.view.setPath(path);
+    this.beams.visible = night;
+    this.clear();
   }
 
   setName(name: string | null): void {
@@ -85,6 +98,29 @@ export class CarRig {
     this.smoke.update(this.pose, current, damage.front, eye, dt);
     return sliding;
   }
+}
+
+/** Light from the headlights on the road, brightest close to the car. */
+function createBeams(): Mesh {
+  const [near, far] = [2.3, 17];
+  const pools = [-1, 1].map((side) => {
+    const pool = new PlaneGeometry(1, 1, 6, 6);
+    const position = pool.getAttribute('position');
+    const colors = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+      const across = position.getX(i) * 2;
+      const along = position.getY(i) + 0.5;
+      position.setXYZ(i, side * (0.6 + along * 0.9) + across * (0.45 + along * 2.6), 0.06, near + along * (far - near));
+      new Color(0xffe9bd).multiplyScalar(0.34 * (1 - across * across) * (1 - along) ** 1.3).toArray(colors, i * 3);
+    }
+    pool.setAttribute('color', new BufferAttribute(colors, 3));
+    return pool;
+  });
+  const material = new MeshBasicMaterial({
+    vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide, toneMapped: false, fog: false,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16,
+  });
+  return new Mesh(mergeGeometries(pools), material);
 }
 
 function createShield(): Mesh {

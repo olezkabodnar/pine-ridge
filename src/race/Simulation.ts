@@ -1,4 +1,4 @@
-import { carConfig } from '../config/car';
+import { carConfig, type CarConfig } from '../config/car';
 import { damageConfig } from '../config/damage';
 import { collideWithBarriers } from '../physics/barriers';
 import { bumpCars } from '../physics/carContact';
@@ -28,9 +28,10 @@ export class CarSimulation {
   offRoad = false;
   pitStatus: PitStatus = 'none';
   private currentDamage = noDamage();
-  private handling = carConfig;
+  private handling: CarConfig;
 
   constructor(readonly path: TrackPath, grid: GridPlace = SOLO_GRID) {
+    this.handling = this.currentHandling();
     const start = path.at(-Math.round(grid.behind / path.spacing));
     const x = start.x + start.rx * grid.right;
     const z = start.z + start.rz * grid.right;
@@ -45,7 +46,14 @@ export class CarSimulation {
 
   set damage(damage: Damage) {
     this.currentDamage = damage;
-    this.handling = damagedConfig(carConfig, damage);
+    this.handling = this.currentHandling();
+  }
+
+  /** Handling for this road surface and the damage taken so far. */
+  private currentHandling(): CarConfig {
+    const { cornering, grip } = this.path.config.surface;
+    const surface = { ...carConfig, maxLateralAccel: carConfig.maxLateralAccel * cornering, grip: carConfig.grip * grip };
+    return damagedConfig(surface, this.currentDamage);
   }
 
   /** Returns the speed of the hardest impact. Bumping `others` does no damage; barriers do. */

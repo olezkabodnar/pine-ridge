@@ -1,13 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { pineRidge } from '../src/config/track';
+import { circuit } from '../src/config/circuit';
+import { pineRidge, TRACKS } from '../src/config/track';
 import { TrackPath } from '../src/tracks/TrackPath';
 
 const path = new TrackPath(pineRidge);
 
-describe('Pine Ridge layout', () => {
+describe.each(TRACKS)('$name layout', (track) => {
+  const path = new TrackPath(track);
+
+  it('has a straight, level start with room for the grid and pits', () => {
+    for (let d = -48; d <= 80; d += 4) {
+      const s = path.at(Math.round(d / path.spacing));
+      expect(Math.abs(s.curvature)).toBeLessThan(1 / 250);
+      expect(Math.abs(s.grade)).toBeLessThan(0.03);
+    }
+  });
+
+  it('has no slope steeper than 9%', () => {
+    expect(Math.max(...path.samples.map((s) => Math.abs(s.grade)))).toBeLessThan(0.09);
+  });
+
   it('has corners wide enough for the barriers', () => {
     const minRadius = 1 / Math.max(...path.samples.map((s) => Math.abs(s.curvature)));
-    expect(minRadius).toBeGreaterThan(pineRidge.barrierOffset + 8);
+    expect(minRadius).toBeGreaterThan(track.barrierOffset + 8);
   });
 
   it('keeps separate parts of the track apart', () => {
@@ -21,7 +36,7 @@ describe('Pine Ridge layout', () => {
         closest = Math.min(closest, Math.hypot(a.x - b.x, a.z - b.z));
       }
     }
-    expect(closest).toBeGreaterThan(pineRidge.barrierOffset * 2 + 15);
+    expect(closest).toBeGreaterThan(track.barrierOffset * 2 + 15);
   });
 });
 
@@ -40,4 +55,8 @@ describe('TrackPath.project', () => {
     const corner = path.project(32, 215);
     expect(path.at(corner.index).curvature).toBeLessThan(0);
   });
+});
+
+it('refuses corners that do not fit', () => {
+  expect(() => circuit([[0, 0, 60, 0], [100, 0, 60, 0], [100, 100, 60, 0], [0, 100, 60, 0]])).toThrow('too close');
 });

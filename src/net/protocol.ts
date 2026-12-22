@@ -20,6 +20,7 @@ export interface RoomInfo {
   hostId: string;
   phase: 'lobby' | 'racing' | 'results';
   laps: number;
+  trackId: string;
   /** Whether item boxes are on. */
   items: boolean;
   players: PlayerInfo[];
@@ -30,6 +31,8 @@ export type ClientMessage =
   | { t: 'start' }
   /** The host ends the race early. */
   | { t: 'end' }
+  /** The host picks the map. */
+  | { t: 'track'; id: string }
   /** The host turns item boxes on or off. */
   | { t: 'items'; on: boolean }
   | { t: 'finish'; time: number }

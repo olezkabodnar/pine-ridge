@@ -26,12 +26,17 @@ export class CarView {
   /** Extra turn while spinning out of control. */
   private spin = 0;
 
-  constructor(scene: Scene, private readonly path: TrackPath, color?: number) {
+  constructor(scene: Scene, private path: TrackPath, color?: number) {
     this.model = createCarModel(color);
     this.dent = createDents(this.model.body);
     this.model.root.rotation.order = 'YXZ';
     scene.add(this.model.root);
     this.debris = new Debris(scene, path);
+  }
+
+  setPath(path: TrackPath): void {
+    this.path = path;
+    this.debris.path = path;
   }
 
   /** Bends the bodywork, drops broken parts, and puts them back once their zone is repaired. */

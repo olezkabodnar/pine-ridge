@@ -1,7 +1,7 @@
 import { GameAudio } from '../audio/GameAudio';
 import { ChaseCamera } from '../camera/ChaseCamera';
 import { cssColor } from '../config/players';
-import { pineRidge } from '../config/track';
+import { findTrack, TRACKS } from '../config/track';
 import { Keyboard, type Action } from '../input/Keyboard';
 import { itemConfig } from '../config/items';
 import { ItemField, type ItemEvent } from '../items/ItemField';
@@ -11,14 +11,13 @@ import { packSnapshot, type PlayerInfo, type RoomInfo } from '../net/protocol';
 import { RoomClient } from '../net/RoomClient';
 import { localVelocity, noControls, type CarState, type Controls } from '../physics/carPhysics';
 import { addImpact, isDamaged, type Damage } from '../physics/damage';
+import { loadTrackChoice, saveTrackChoice } from '../race/trackChoice';
 import { loadBestLap, saveBestLap } from '../race/bestLapStore';
 import { CarSimulation, gridPlace, STEP, type PitStatus } from '../race/Simulation';
 import { rank } from '../race/standings';
 import { COUNTDOWN, TimeTrial, type RaceEvent } from '../race/TimeTrial';
-import { createScenery } from '../tracks/scenery';
-import { createTerrain } from '../tracks/terrain';
-import { createTrackMesh } from '../tracks/trackMesh';
-import { TrackPath } from '../tracks/TrackPath';
+import type { TrackPath } from '../tracks/TrackPath';
+import { World } from '../tracks/World';
 import { Hud, type Screen } from '../ui/Hud';
 import { OnlineMenu } from '../ui/OnlineMenu';
 import { CarRig } from '../vehicles/CarRig';
@@ -49,7 +48,9 @@ export class Game {
   /** Where driving input comes from. */
   driver: () => Controls;
 
-  private readonly path = new TrackPath(pineRidge);
+  /** Maps that have been shown so far. */
+  private readonly worlds = new Map<string, World>();
+  private world: World;
   private readonly view: View;
   private readonly rigs: CarRig[] = [];
   private rig: CarRig;
@@ -72,14 +73,17 @@ export class Game {
   constructor(viewElement: HTMLElement, hudElement: HTMLElement) {
     this.view = new View(viewElement);
     const { scene } = this.view;
-    const terrain = createTerrain(this.path);
-    scene.add(terrain.mesh, createTrackMesh(this.path), createScenery(this.path, terrain));
+    this.world = this.worldFor(loadTrackChoice());
     this.rig = this.rigFor(0);
     this.opponents = new Opponents(this.path, (slot) => this.rigFor(slot));
     this.itemView = new ItemView(scene, this.path);
     this.camera = new ChaseCamera(this.view.camera);
 
-    this.hud = new Hud(hudElement, this.path, {
+    this.hud = new Hud(hudElement, {
+      pickTrack: (id) => {
+        saveTrackChoice(id);
+        this.setTrack(id);
+      },
       start: () => this.onAction('start'),
       online: () => this.openOnline(),
       resume: () => this.onAction('pause'),
@@ -90,6 +94,7 @@ export class Game {
     this.menu = new OnlineMenu(hudElement, {
       join: (name, code) => this.joinRoom(name, code),
       back: () => this.leaveRoom(),
+      setTrack: (id) => this.room?.send({ t: 'track', id }),
       setItems: (on) => this.room?.send({ t: 'items', on }),
       startRace: () => this.room?.send({ t: 'start' }),
       leave: () => this.leaveRoom(),
@@ -102,10 +107,15 @@ export class Game {
     this.sim = new CarSimulation(this.path);
     this.previous = { ...this.sim.car };
     this.race = this.createRace();
+    this.setTrack(this.path.config.id);
     this.hud.setItems(null);
     this.setScreen('title');
     const invite = new URLSearchParams(location.search).get('room');
     if (invite) this.openOnline(invite);
+  }
+
+  private get path(): TrackPath {
+    return this.world.path;
   }
 
   start(): void {
@@ -169,6 +179,7 @@ export class Game {
       this.setScreen('lobby');
       history.replaceState(null, '', `?room=${room.code}`);
     }
+    if (!this.online) this.setTrack(room.trackId);
     this.menu.showRoom(room, me);
     this.hud.setHost(room.hostId === me.id);
     if (!this.online) return;
@@ -178,6 +189,7 @@ export class Game {
   }
 
   private beginOnline(room: RoomInfo, me: PlayerInfo): void {
+    this.setTrack(room.trackId);
     this.online = { room, me, startedAt: performance.now(), finished: false, sendIn: 0, standingsIn: 0, order: [me], items: room.items ? new ItemField(this.path, me.id) : null };
     this.opponents.begin(room.players.filter((p) => p.id !== me.id));
     this.placeCar(new CarSimulation(this.path, gridPlace(me.slot)));
@@ -211,6 +223,7 @@ export class Game {
     this.room = null;
     if (this.online) this.endOnlineRace();
     this.useSlot(0);
+    this.setTrack(loadTrackChoice());
     history.replaceState(null, '', location.pathname);
     this.setScreen('title');
   }
@@ -310,8 +323,36 @@ export class Game {
 
   // Shared by solo and online
 
+  /** Builds a map the first time it is needed. */
+  private worldFor(id: string): World {
+    const config = findTrack(id) ?? TRACKS[0];
+    let world = this.worlds.get(config.id);
+    if (!world) {
+      world = new World(config);
+      world.group.visible = false;
+      this.worlds.set(config.id, world);
+      this.view.scene.add(world.group);
+    }
+    return world;
+  }
+
+  /** Switches to another map and puts the car on its grid. */
+  private setTrack(id: string): void {
+    const world = this.worldFor(id);
+    if (world === this.world && world.group.visible) return;
+    this.world.group.visible = false;
+    this.world = world;
+    world.group.visible = true;
+    this.view.setTheme(world.theme);
+    for (const rig of this.rigs) rig?.setTrack(world.path, world.theme.night);
+    this.opponents.path = world.path;
+    this.itemView.path = world.path;
+    this.hud.setTrack(world.path);
+    this.placeCar(new CarSimulation(world.path));
+  }
+
   private rigFor(slot: number): CarRig {
-    return (this.rigs[slot] ??= new CarRig(this.view.scene, this.path, slot));
+    return (this.rigs[slot] ??= new CarRig(this.view.scene, this.path, this.world.theme.night, slot));
   }
 
   /** Switches to the car in this seat's colour. */
@@ -401,7 +442,9 @@ export class Game {
       }
       if (this.screen === 'racing' || this.screen === 'paused') this.camera.follow(pose, car, dt);
       else this.camera.showcase(pose, dt);
+      this.world.update(dt);
       this.view.focusLight(pose.x, pose.y, pose.z);
+      this.view.aimHeadlight(pose.x, pose.y, pose.z, pose.heading);
       this.hud.update(race, car, forward, gear, shownRpm, pose);
     }
     this.audio.update(shownRpm, controls.throttle, sliding, Math.hypot(forward, right), car.nitroActive, running);

@@ -1,8 +1,9 @@
 import {
-  BoxGeometry, BufferGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
+  AdditiveBlending, BoxGeometry, BufferGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
 } from 'three';
 import { MeshBuilder } from '../core/geometry';
 import { createRandom } from '../core/math';
+import { THEMES } from './themes';
 import type { TrackPath, TrackSample } from './TrackPath';
 
 /** Grass verge continues this far past the barrier, then drops below the terrain. */
@@ -34,6 +35,7 @@ export function createTrackMesh(path: TrackPath): Group {
   };
   const inLane = (i: number) => between(i, pit.laneFrom, pit.laneTo);
   const inBox = (i: number) => between(i, pit.boxFrom, pit.boxTo);
+  const { road } = THEMES[path.config.theme];
   const random = createRandom(7);
 
   const add = (geometry: BufferGeometry, layer = 0, doubleSided = false, roughness = 0.95) => {
@@ -52,12 +54,12 @@ export function createTrackMesh(path: TrackPath): Group {
   // Asphalt: four lanes of slightly different patches
   for (let lane = 0; lane < 4; lane++) {
     const a = -half + (lane * half) / 2;
-    const shades = path.samples.map(() => new Color(0x4b4d55).multiplyScalar(0.94 + random() * 0.12));
+    const shades = path.samples.map(() => new Color(road.asphalt).multiplyScalar(0.94 + random() * 0.12));
     add(strip(path, { offset: a, y: 0 }, { offset: a + half / 2, y: 0 }, (i) => shades[Math.floor(i / 3) * 3]));
   }
 
   // Grass verges with mown stripes
-  const grass = [new Color(0x7d9a45), new Color(0x718d3e)];
+  const grass = road.verge.map((c) => new Color(c));
   const outer = barrierOffset + VERGE_MARGIN;
   const stripe = (i: number) => grass[Math.floor(i / 5) % 2];
   add(strip(path, { offset: -outer, y: 0 }, { offset: -half, y: 0 }, stripe));
@@ -67,7 +69,7 @@ export function createTrackMesh(path: TrackPath): Group {
   add(strip(path, { offset: outer, y: 0 }, { offset: outer + 5, y: -4 }, stripe));
 
   // Pit lane, with a painted box where cars are repaired
-  const laneShades = [new Color(0x5a5c63), new Color(0x565860)];
+  const laneShades = road.lane.map((c) => new Color(c));
   const boxPaint = [new Color(0x2f7f9f), new Color(0x2b7592)];
   const boxEdge = new Color(0xf6efe0);
   add(strip(path, { offset: half, y: 0 }, { offset: barrierOffset, y: 0 }, (i) => (inLane(i) ? laneShades[Math.floor(i / 3) % 2] : null)));
@@ -77,24 +79,24 @@ export function createTrackMesh(path: TrackPath): Group {
   }
 
   // Painted lines
-  const white = new Color(0xe9e6dc);
+  const white = new Color(road.line);
   add(strip(path, { offset: -half + 0.35, y: 0.01 }, { offset: -half + 0.55, y: 0.01 }, () => white), 1);
   add(strip(path, { offset: half - 0.55, y: 0.01 }, { offset: half - 0.35, y: 0.01 }, () => white), 1);
   add(strip(path, { offset: -0.09, y: 0.01 }, { offset: 0.09, y: 0.01 }, (i) => (i % 6 < 2 ? white : null)), 1);
 
   // Curbs, extended a little before and after each corner
-  const red = new Color(0xc7392f);
+  const curbColors = road.curb.map((c) => new Color(c));
   const curbed = path.samples.map((_, i) => {
     for (let k = -6; k <= 6; k++) if (Math.abs(path.at(i + k).curvature) > CURB_CURVATURE) return true;
     return false;
   });
-  const curbColor = (i: number) => (curbed[i] ? (i % 2 ? white : red) : null);
+  const curbColor = (i: number) => (curbed[i] ? curbColors[i % 2] : null);
   add(strip(path, { offset: -half - 0.9, y: 0.02 }, { offset: -half + 0.15, y: 0.07 }, curbColor), 2);
   add(strip(path, { offset: half - 0.15, y: 0.07 }, { offset: half + 0.9, y: 0.02 }, curbColor), 2);
 
   // Guard rails: two beams on each side, with posts
-  const steel = new Color(0xc9cdd0);
-  const accent = new Color(0xd8493a);
+  const steel = new Color(road.rail);
+  const accent = new Color(road.railAccent);
   for (const side of [-1, 1]) {
     const offset = side * barrierOffset;
     const beam = (i: number) => (Math.floor(i / 8) % 4 === 0 ? accent : steel);
@@ -119,6 +121,7 @@ export function createTrackMesh(path: TrackPath): Group {
   posts.frustumCulled = false;
   group.add(posts);
 
+  if (road.glow) group.add(createRailGlow(path, road.glow));
   group.add(createStartLine(path));
   return group;
 }
@@ -146,4 +149,29 @@ function createStartLine(path: TrackPath): Mesh {
   );
   line.receiveShadow = true;
   return line;
+}
+
+/** Neon tubes on the rails, and the light they throw on the ground. */
+function createRailGlow(path: TrackPath, glow: [number, number]): Group {
+  const group = new Group();
+  const { barrierOffset } = path.config;
+  const colors = glow.map((c) => new Color(c));
+  const section = (i: number) => colors[Math.floor(i / 40) % 2];
+  const tube = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, toneMapped: false });
+  const light = new MeshBasicMaterial({
+    vertexColors: true, toneMapped: false, transparent: true, blending: AdditiveBlending, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
+  });
+  for (const side of [-1, 1]) {
+    const offset = side * (barrierOffset - 0.02);
+    group.add(new Mesh(strip(path, { offset, y: 0.98 }, { offset, y: 1.1 }, section), tube));
+    // Bands that get weaker towards the road
+    const bands = [0.34, 0.2, 0.11, 0.05];
+    bands.forEach((strength, k) => {
+      const dimmed = colors.map((c) => c.clone().multiplyScalar(strength));
+      const [a, b] = [side * (barrierOffset - k * 1.4), side * (barrierOffset - (k + 1) * 1.4)].sort((p, q) => p - q);
+      group.add(new Mesh(strip(path, { offset: a, y: 0.015 }, { offset: b, y: 0.015 }, (i) => dimmed[Math.floor(i / 40) % 2]), light));
+    });
+  }
+  return group;
 }

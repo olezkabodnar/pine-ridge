@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pineRidge } from '../src/config/track';
+import { frostpeak, pineRidge } from '../src/config/track';
 import { noControls } from '../src/physics/carPhysics';
 import { CarSimulation } from '../src/race/Simulation';
 import { TrackPath } from '../src/tracks/TrackPath';
@@ -31,4 +31,18 @@ describe('barriers', () => {
     for (let i = 0; i < 120; i++) sim.step({ ...noControls(), brake: 1 });
     expect(Math.abs(sim.projection.lateral)).toBeLessThan(pineRidge.barrierOffset - 4);
   });
+});
+
+it('snow slides more than asphalt', () => {
+  const slide = (track: typeof pineRidge) => {
+    const sim = new CarSimulation(new TrackPath(track));
+    let most = 0;
+    for (let i = 0; i < 120 * 4; i++) {
+      sim.step({ ...noControls(), throttle: 1, steer: i > 380 ? 1 : 0 });
+      const { heading, vx, vz } = sim.car;
+      most = Math.max(most, Math.abs(-vx * Math.cos(heading) + vz * Math.sin(heading)));
+    }
+    return most;
+  };
+  expect(slide(frostpeak)).toBeGreaterThan(slide(pineRidge) * 1.1);
 });

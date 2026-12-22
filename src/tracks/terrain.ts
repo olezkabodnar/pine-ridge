@@ -1,6 +1,7 @@
 import { Color, Mesh, MeshStandardMaterial } from 'three';
 import { MeshBuilder } from '../core/geometry';
 import { createRandom, lerp, smoothstep } from '../core/math';
+import { THEMES } from './themes';
 import type { TrackPath } from './TrackPath';
 
 const CELL = 11;
@@ -28,6 +29,7 @@ function ridges(x: number, z: number): number {
 }
 
 export function createTerrain(path: TrackPath): Terrain {
+  const { land } = THEMES[path.config.theme];
   const coarse = path.samples.filter((_, i) => i % 3 === 0);
 
   /** Distance to the track, and the height of the track nearby. */
@@ -47,7 +49,7 @@ export function createTerrain(path: TrackPath): Terrain {
 
   const sampleHeight = (x: number, z: number) => {
     const t = nearTrack(x, z);
-    const wild = t.height + 5 + hills(x, z) + ridges(x, z) * smoothstep(110, 420, t.distance);
+    const wild = t.height + (5 + hills(x, z)) * land.hills + ridges(x, z) * land.mountains * smoothstep(110, 420, t.distance);
     return lerp(t.height - 1.3, wild, smoothstep(26, 95, t.distance));
   };
 
@@ -67,15 +69,15 @@ export function createTerrain(path: TrackPath): Terrain {
   }
 
   const random = createRandom(21);
-  const palette = { grass: new Color(0x7a9443), dry: new Color(0xa39a52), rock: new Color(0x8d8478), snow: new Color(0xe9e7e2) };
+  const palette = { low: new Color(land.low), high: new Color(land.high), rock: new Color(land.rock), peak: new Color(land.peak) };
   const mesh = new MeshBuilder();
   const corner = (c: number, r: number) => [bounds.minX + c * CELL, heights[r * (cols + 1) + c], bounds.minZ + r * CELL];
   const shade = (a: number[], b: number[], c: number[]) => {
     const y = (a[1] + b[1] + c[1]) / 3;
     const steep = (Math.max(a[1], b[1], c[1]) - Math.min(a[1], b[1], c[1])) / CELL;
-    const color = palette.grass.clone().lerp(palette.dry, smoothstep(5, 32, y) * 0.8);
+    const color = palette.low.clone().lerp(palette.high, smoothstep(5, 32, y) * 0.8);
     color.lerp(palette.rock, smoothstep(0.55, 1, steep + smoothstep(45, 100, y) * 0.5));
-    color.lerp(palette.snow, smoothstep(98, 116, y));
+    color.lerp(palette.peak, smoothstep(land.peakLine[0], land.peakLine[1], y));
     return color.multiplyScalar(0.93 + random() * 0.14);
   };
   for (let r = 0; r < rows; r++) {

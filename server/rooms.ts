@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS } from '../src/config/players';
+import { findTrack, TRACKS } from '../src/config/track';
 import { isItemEvent, isPackedSnapshot, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
 
 /** Letters that are easy to read out: no I, L or O. */
@@ -46,6 +47,9 @@ export class Rooms {
       this.sendToOthers(room, player, { t: 'state', id: player.id, s: m.s });
     } else if (m.t === 'item' && room.items && room.phase === 'racing' && player.racing && isItemEvent(m.e)) {
       this.sendToOthers(room, player, { t: 'item', id: player.id, e: m.e });
+    } else if (m.t === 'track' && isHost && room.phase !== 'racing' && findTrack(m.id)) {
+      room.trackId = m.id as string;
+      this.broadcastRoom(room);
     } else if (m.t === 'items' && isHost && room.phase !== 'racing' && typeof m.on === 'boolean') {
       room.items = m.on;
       this.broadcastRoom(room);
@@ -80,7 +84,7 @@ export class Rooms {
     let room: Room | undefined;
     if (code === undefined) {
       if (this.rooms.size >= MAX_ROOMS) return client.send({ t: 'error', message: 'The server is full. Try again later.' });
-      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, items: true, players: [], clients: new Map() };
+      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, items: true, players: [], clients: new Map() };
       this.rooms.set(room.code, room);
     } else {
       room = this.rooms.get(String(code).trim().toUpperCase());

@@ -42,7 +42,7 @@ export class ItemField {
   private nextId = 0;
 
   constructor(path: TrackPath, private readonly me: string, private readonly random: () => number = Math.random) {
-    this.boxes = cfg.rows.flatMap((distance) =>
+    this.boxes = path.config.itemRows.flatMap((distance) =>
       cfg.lanes.map((lane) => {
         const { x, y, z } = path.pointAt(distance, lane);
         return { x, y, z, returnsIn: 0 };

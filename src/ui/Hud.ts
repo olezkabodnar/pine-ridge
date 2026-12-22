@@ -6,6 +6,7 @@ import type { TrackPath } from '../tracks/TrackPath';
 import { carConfig } from '../config/car';
 import type { ItemKind } from '../config/items';
 import { escapeHtml, formatDelta, formatTime } from './format';
+import { TrackPicker } from './TrackPicker';
 import { ITEM_ICONS, ITEM_NAMES } from './itemIcons';
 
 export type Screen = 'title' | 'online' | 'lobby' | 'racing' | 'paused';
@@ -20,7 +21,7 @@ const RPM_LIGHTS = 14;
 /** Keys for the item slots, in slot order. */
 const ITEM_KEYS = ['E', 'Q'];
 
-const template = (trackName: string) => `
+const template = `
   <section class="panel times" aria-label="Lap times">
     <div class="lap">Lap <b data-id="lap">1</b></div>
     <div class="current" data-id="current"></div>
@@ -57,11 +58,12 @@ const template = (trackName: string) => `
   <div class="pit" data-id="pit" role="status"></div>
   <div class="count" data-id="count"></div>
   <section class="menu title-menu">
-    <h1>${trackName}</h1>
+    <h1 data-id="trackName"></h1>
     <p>Time trial. <span data-id="titleBest"></span></p>
-    <p>Crashes damage the car. To repair it, slow down in the blue pit box on the right, just after the start line.</p>
+    <div data-id="tracks"></div>
     <button data-id="start">Start driving <kbd>Enter</kbd></button>
     <button data-id="online" class="quiet">Race online with friends</button>
+    <p class="hint">Crashes damage the car. To repair it, slow down in the blue pit box on the right, just after the start line.</p>
     <ul class="keys">
       <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</li>
       <li><kbd>Space</kbd> handbrake</li>
@@ -82,22 +84,22 @@ const template = (trackName: string) => `
 export class Hud {
   private readonly el: Record<string, HTMLElement> = {};
   private readonly lights: HTMLElement[];
-  private readonly marker: SVGCircleElement;
-  private readonly pitLimit: number;
+  private readonly picker: TrackPicker;
+  private marker!: SVGCircleElement;
+  private pitLimit = 0;
   private laps: number | null = null;
   private standingsKey = '';
   private readonly timers: Record<string, number> = {};
 
   constructor(
     private readonly root: HTMLElement,
-    path: TrackPath,
-    actions: { start(): void; online(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
+    actions: { pickTrack(id: string): void; start(): void; online(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
   ) {
-    root.innerHTML = template(path.config.name);
+    root.innerHTML = template;
     root.querySelectorAll<HTMLElement>('[data-id]').forEach((e) => (this.el[e.dataset.id!] = e));
-    this.pitLimit = Math.round(path.config.pit.speedLimit * 3.6);
     this.lights = [...this.el.rpm.children] as HTMLElement[];
-    this.marker = this.drawMap(path);
+    this.picker = new TrackPicker(actions.pickTrack);
+    this.el.tracks.replaceWith(this.picker.element);
     // Blur after a click, so Space and Enter do not press the button again while driving.
     for (const name of ['start', 'online', 'resume', 'restart', 'endRace', 'leave'] as const) {
       this.el[name].addEventListener('click', () => {
@@ -110,6 +112,14 @@ export class Hud {
   /** Empty frame that the rear-view mirror is drawn under. */
   get mirror(): HTMLElement {
     return this.el.mirror;
+  }
+
+  setTrack(path: TrackPath): void {
+    const { id, name, pit } = path.config;
+    this.el.trackName.textContent = name;
+    this.pitLimit = Math.round(pit.speedLimit * 3.6);
+    this.marker = this.drawMap(path);
+    this.picker.select(id);
   }
 
   show(screen: Screen, online: boolean): void {

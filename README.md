@@ -16,6 +16,16 @@ npm run dev
 | `npm run build` | Checks types, then builds the game to `dist/` and the server to `dist-server/` |
 | `npm start` | Runs the built game and online rooms on port 3000, or `PORT` if set |
 
+## Maps
+
+| Map | What it is like |
+|---|---|
+| Pine Ridge | Forest hills with fast, flowing corners |
+| Neon Harbor | Flat night city with sharp street corners |
+| Frostpeak | Snowy mountain with hairpins and an ice tunnel. The road is slippery, so the car slides more |
+
+Choose a map on the title screen. Online, the host chooses it in the room. Best laps are saved for each map.
+
 ## Controls
 
 | Key | Action |
@@ -30,7 +40,7 @@ npm run dev
 
 ## Online races
 
-Choose **Race online with friends**, then create a room and share its link or 4-letter code. The host starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
+Choose **Race online with friends**, then create a room and share its link or 4-letter code. The host picks the map and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
 
 ### Item boxes
 
@@ -98,5 +108,6 @@ tests/            Unit tests, including an autopilot that drives full laps
 
 - **Handling:** `src/config/car.ts`. For more drift, lower `grip` or `handbrakeGrip`; for tighter corners, raise `maxLateralAccel`. Nitro strength, duration and refill times are there too.
 - **Damage:** `src/config/damage.ts` sets how hard a hit must be and how much performance it costs, when parts fall off and how fast the pits repair.
-- **Items:** `src/config/items.ts` sets where the boxes are, the odds, and how strong each item is.
-- **Track:** `src/config/track.ts`. The tests check that corners are wide enough and that sections do not overlap.
+- **Items:** `src/config/items.ts` sets the odds, and how strong each item is.
+- **Tracks:** `src/config/track.ts` sets each layout, how slippery it is and where the item boxes are. The tests check that corners are wide enough, slopes are gentle and sections do not overlap.
+- **Looks:** `src/tracks/themes.ts` sets the sky, light and colours of each map.

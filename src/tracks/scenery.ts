@@ -1,24 +1,16 @@
 import {
-  BoxGeometry, BufferGeometry, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DodecahedronGeometry, DoubleSide, Group,
-  IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion,
-  PlaneGeometry, Shape, ShapeGeometry, SRGBColorSpace, TorusGeometry, Vector3,
+  BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DodecahedronGeometry, DoubleSide, Group,
+  IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Shape,
+  ShapeGeometry, SRGBColorSpace, TorusGeometry,
 } from 'three';
 import { merge, paint } from '../core/geometry';
-import { createRandom, lerp, mod } from '../core/math';
+import { createRandom } from '../core/math';
+import { createCity } from './cityScenery';
+import { box, clouds, flat, glowing, pine, scatter, type KeepOut } from './sceneryKit';
+import { createSnow } from './snowScenery';
 import type { Terrain } from './terrain';
+import { THEMES } from './themes';
 import type { TrackPath } from './TrackPath';
-
-const flat = () => new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
-const box = (w: number, h: number, d: number, x: number, y: number, z: number, color: number) =>
-  paint(new BoxGeometry(w, h, d).translate(x, y, z), color);
-
-function pine(): BufferGeometry {
-  const layers = [[2.3, 3.2, 2.7, 0x3d5f3a], [1.8, 2.8, 4.5, 0x466b3f], [1.25, 2.4, 6.1, 0x507646], [0.7, 1.7, 7.5, 0x5b814d]];
-  return merge([
-    paint(new CylinderGeometry(0.22, 0.34, 1.8, 6).translate(0, 0.7, 0), 0x6b4a35),
-    ...layers.map(([r, h, y, color], i) => paint(new ConeGeometry(r, h, 7).rotateY(i * 0.7).translate(0, y, 0), color)),
-  ]);
-}
 
 function broadleaf(): BufferGeometry {
   const leaf = (r: number, x: number, y: number, z: number, color: number) =>
@@ -29,42 +21,6 @@ function broadleaf(): BufferGeometry {
     leaf(1.35, 1.25, 3.5, 0.5, 0xb0762f),
     leaf(1.25, -1, 3.4, -0.8, 0xcb9a48),
   ]);
-}
-
-/** Things that must not have trees growing through them. */
-interface KeepOut { x: number; z: number; radius: number }
-
-function scatter(
-  terrain: Terrain, geometry: BufferGeometry, count: number, seed: number, keepOut: KeepOut[],
-  options: { near: number; far: number; minScale: number; maxScale: number; sink: number; maxHeight: number; clump: number },
-): InstancedMesh {
-  const random = createRandom(seed);
-  const mesh = new InstancedMesh(geometry, flat(), count);
-  const { minX, maxX, minZ, maxZ } = terrain.bounds;
-  const item = new Object3D();
-  let placed = 0;
-  for (let tries = 0; tries < count * 30 && placed < count; tries++) {
-    const x = lerp(minX, maxX, random());
-    const z = lerp(minZ, maxZ, random());
-    if (Math.sin(x * 0.035 + seed) * Math.cos(z * 0.041) < options.clump * (random() * 2 - 1.2)) continue;
-    const d = terrain.distanceToTrack(x, z);
-    if (d < options.near || d > options.far) continue;
-    if (keepOut.some((k) => Math.hypot(k.x - x, k.z - z) < k.radius)) continue;
-    const y = terrain.heightAt(x, z);
-    if (y > options.maxHeight) continue;
-    const scale = lerp(options.minScale, options.maxScale, random());
-    item.position.set(x, y - options.sink, z);
-    item.rotation.y = random() * Math.PI * 2;
-    item.scale.set(scale, scale * lerp(0.85, 1.2, random()), scale);
-    item.updateMatrix();
-    mesh.setMatrixAt(placed, item.matrix);
-    mesh.setColorAt(placed, new Color().setScalar(lerp(0.8, 1.15, random())));
-    placed++;
-  }
-  mesh.count = placed;
-  mesh.castShadow = mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  return mesh;
 }
 
 /** Local -Z faces the oncoming driver. */
@@ -193,7 +149,7 @@ function pitBuilding(length: number): Mesh {
 }
 
 /** Arrow boards on the outside of corners. Local +Z faces the oncoming driver. */
-function chevronBoards(path: TrackPath): Group {
+function chevronBoards(path: TrackPath, lit: boolean): Group {
   const group = new Group();
   const arrow = new Shape();
   arrow.moveTo(-0.45, 0.6).lineTo(0.05, 0.6).lineTo(0.5, 0).lineTo(0.05, -0.6).lineTo(-0.45, -0.6).lineTo(0, 0);
@@ -203,7 +159,7 @@ function chevronBoards(path: TrackPath): Group {
     box(0.1, 2, 0.1, 0.6, 0.6, -0.08, 0x3a3d45),
     paint(new ShapeGeometry(arrow).translate(0, 1.75, 0.06), 0xf6f3ea),
   ]);
-  const material = flat();
+  const material = lit ? glowing() : flat();
   material.side = DoubleSide;
   for (let i = 0; i < path.samples.length; i += 7) {
     const s = path.at(i);
@@ -248,36 +204,15 @@ function tyreWalls(path: TrackPath): InstancedMesh {
   return mesh;
 }
 
-function clouds(cx: number, cz: number): InstancedMesh {
-  const random = createRandom(99);
-  const puffs = 90;
-  const mesh = new InstancedMesh(
-    new IcosahedronGeometry(1, 1), new MeshBasicMaterial({ color: 0xfff1e0, fog: false, transparent: true, opacity: 0.85 }), puffs,
-  );
-  const matrix = new Matrix4();
-  for (let i = 0; i < puffs; i++) {
-    const cloud = Math.floor(i / 6);
-    const angle = cloud * 2.4;
-    const distance = 520 + mod(cloud * 137, 420);
-    const size = 22 + random() * 26;
-    matrix.compose(
-      new Vector3(
-        cx + Math.cos(angle) * distance + (random() - 0.5) * 110,
-        250 + mod(cloud * 53, 110) + random() * 10,
-        cz + Math.sin(angle) * distance + (random() - 0.5) * 60,
-      ),
-      new Quaternion(),
-      new Vector3(size * 1.6, size * 0.45, size),
-    );
-    mesh.setMatrixAt(i, matrix);
-  }
-  mesh.frustumCulled = false;
-  return mesh;
+export interface Scenery {
+  group: Group;
+  /** Moves animated parts. */
+  update(dt: number): void;
 }
 
-export function createScenery(path: TrackPath, terrain: Terrain): Group {
+export function createScenery(path: TrackPath, terrain: Terrain): Scenery {
   const group = new Group();
-  const { barrierOffset, pit } = path.config;
+  const { barrierOffset, pit, theme } = path.config;
   const keepOut: KeepOut[] = [];
 
   /** Puts an object beside the track, turned to match the direction of travel. */
@@ -295,12 +230,21 @@ export function createScenery(path: TrackPath, terrain: Terrain): Group {
   place(grandstand(44), 10, -(barrierOffset + 5), 32);
   place(grandstand(30), 62, -(barrierOffset + 5), 24);
   place(pitBuilding(52), 0, barrierOffset + 11, 34);
+  group.add(chevronBoards(path, THEMES[theme].night), tyreWalls(path));
 
-  group.add(chevronBoards(path), tyreWalls(path), clouds(170, 0));
+  const own = { forest: createForest, city: createCity, snow: createSnow }[theme](path, terrain, keepOut);
+  group.add(own.group);
+  return { group, update: own.update };
+}
+
+function createForest(_path: TrackPath, terrain: Terrain, keepOut: KeepOut[]): Scenery {
+  const group = new Group();
+  const { minX, maxX, minZ, maxZ } = terrain.bounds;
   group.add(
-    scatter(terrain, pine(), 1500, 3, keepOut, { near: 21, far: 330, minScale: 0.8, maxScale: 1.7, sink: 0.3, maxHeight: 75, clump: 0.7 }),
+    clouds((minX + maxX) / 2, (minZ + maxZ) / 2, 0xfff1e0),
+    scatter(terrain, pine([0x3d5f3a, 0x466b3f, 0x507646, 0x5b814d]), 1500, 3, keepOut, { near: 21, far: 330, minScale: 0.8, maxScale: 1.7, sink: 0.3, maxHeight: 75, clump: 0.7 }),
     scatter(terrain, broadleaf(), 260, 11, keepOut, { near: 20, far: 130, minScale: 0.8, maxScale: 1.4, sink: 0.3, maxHeight: 40, clump: 0.5 }),
     scatter(terrain, paint(new DodecahedronGeometry(1).scale(1.2, 0.7, 1), 0x968d80), 240, 17, keepOut, { near: 19, far: 300, minScale: 0.4, maxScale: 2.2, sink: 0.2, maxHeight: 120, clump: 1 }),
   );
-  return group;
+  return { group, update: () => {} };
 }

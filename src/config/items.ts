@@ -3,8 +3,7 @@ export type ItemKind = (typeof ITEM_KINDS)[number];
 
 /** Units are metres and seconds. */
 export const itemConfig = {
-  /** Rows of boxes: distance from the start line, and places across the road. */
-  rows: [230, 610, 1010, 1390],
+  /** Places across the road. Each track sets the distances of its rows. */
   lanes: [-4.8, -1.6, 1.6, 4.8],
   /** How many items a car can hold. Each slot has its own key, set in Keyboard.ts. */
   slots: 2,

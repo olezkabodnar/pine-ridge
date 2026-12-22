@@ -1,7 +1,9 @@
 import { cssColor, MAX_NAME_LENGTH } from '../config/players';
+import { findTrack } from '../config/track';
 import type { PlayerInfo, RoomInfo } from '../net/protocol';
 import { ordinal, rank } from '../race/standings';
 import { formatTime } from './format';
+import { TrackPicker } from './TrackPicker';
 
 const NAME_KEY = 'player-name';
 
@@ -20,13 +22,14 @@ const template = `
     <h2 data-id="title"></h2>
     <p data-id="status" role="status"></p>
     <ol class="players" data-id="players"></ol>
-    <label class="check" data-id="itemsLabel"><input type="checkbox" data-id="items" /> Item boxes</label>
-    <p class="hint" data-id="itemsHint">Drive through a yellow box to get an item. You can hold two: use them with <kbd>E</kbd> and <kbd>Q</kbd>.</p>
     <div class="invite">
       <label>Invite link <input data-id="link" readonly /></label>
       <button data-id="copy" class="quiet">Copy</button>
     </div>
     <p class="hint" data-id="localHint">This link only works on this computer. Friends need the address where the game is hosted.</p>
+    <div data-id="tracks"></div>
+    <label class="check" data-id="itemsLabel"><input type="checkbox" data-id="items" /> Item boxes</label>
+    <p class="hint" data-id="itemsHint">Drive through a yellow box to get an item. You can hold two: use them with <kbd>E</kbd> and <kbd>Q</kbd>.</p>
     <div class="actions">
       <button data-id="startRace">Start race</button>
       <button data-id="leaveRoom" class="quiet">Leave room</button>
@@ -36,6 +39,7 @@ const template = `
 export interface OnlineActions {
   join(name: string, code: string | undefined): void;
   back(): void;
+  setTrack(id: string): void;
   setItems(on: boolean): void;
   startRace(): void;
   leave(): void;
@@ -48,6 +52,7 @@ export class OnlineMenu {
   private readonly code: HTMLInputElement;
   private readonly link: HTMLInputElement;
   private readonly items: HTMLInputElement;
+  private readonly picker: TrackPicker;
 
   constructor(root: HTMLElement, actions: OnlineActions) {
     const holder = document.createElement('div');
@@ -75,6 +80,8 @@ export class OnlineMenu {
     });
     this.items = this.el.items as HTMLInputElement;
     this.items.addEventListener('change', () => actions.setItems(this.items.checked));
+    this.picker = new TrackPicker(actions.setTrack);
+    this.el.tracks.replaceWith(this.picker.element);
     this.el.leaveRoom.addEventListener('click', actions.leave);
     this.el.copy.addEventListener('click', () => void this.copyLink());
     this.el.localHint.hidden = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -97,7 +104,9 @@ export class OnlineMenu {
     const waiting = room.players.filter((p) => !p.racing);
     const place = racers.findIndex((r) => r.player.id === me.id) + 1;
 
-    const length = `${room.laps} laps${isHost || !room.items ? '' : ' with item boxes'}`;
+    const length = `${findTrack(room.trackId)?.name ?? 'Unknown map'}, ${room.laps} laps${isHost || !room.items ? '' : ' with item boxes'}`;
+    this.picker.select(room.trackId);
+    this.picker.element.hidden = !isHost || room.phase === 'racing';
     this.items.checked = room.items;
     this.el.itemsLabel.hidden = !isHost || room.phase === 'racing';
     this.el.itemsHint.hidden = !room.items || room.phase !== 'lobby';

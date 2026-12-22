@@ -11,7 +11,7 @@ interface Piece { object: Group; velocity: Vector3; spin: Vector3; radius: numbe
 export class Debris {
   readonly pieces: Piece[] = [];
 
-  constructor(private readonly scene: Scene, private readonly path: TrackPath) {}
+  constructor(private readonly scene: Scene, public path: TrackPath) {}
 
   clear(): void {
     while (this.pieces.length) this.removeOldest();
