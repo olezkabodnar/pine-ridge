@@ -59,9 +59,12 @@ export class CarSimulation {
   /** Returns the speed of the hardest impact. Bumping `others` does no damage; barriers do. */
   step(controls: Controls, others: readonly CarState[] = []): number {
     const { roadHalfWidth, barrierOffset } = this.path.config;
+    // A ghost turns solid only once it is clear of other cars
+    const inside = this.car.ghost > 0 && others.some((o) => Math.hypot(o.x - this.car.x, o.z - this.car.z) < 4.5);
+    if (inside) this.car.ghost = Math.max(this.car.ghost, 2 * STEP);
     stepCar(this.car, controls, this.handling, this.offRoad, STEP);
     let bump = 0;
-    for (const other of others) bump = Math.max(bump, bumpCars(this.car, other));
+    for (const other of others) if (this.car.ghost === 0 && other.ghost === 0) bump = Math.max(bump, bumpCars(this.car, other));
     this.projection = this.path.project(this.car.x, this.car.z, this.projection.index);
     // Angle from the direction of the track, before the impact turns the car
     const angle = this.trackAngle();

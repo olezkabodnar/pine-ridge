@@ -1,9 +1,8 @@
 import {
-  BoxGeometry, BufferAttribute, CanvasTexture, CircleGeometry, ConeGeometry, CylinderGeometry, Group, InstancedMesh, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, Object3D, SRGBColorSpace, Vector3, type Scene,
+  AdditiveBlending, BoxGeometry, BufferAttribute, CanvasTexture, CircleGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Mesh,
+  MeshBasicMaterial, MeshStandardMaterial, Object3D, SphereGeometry, SRGBColorSpace, Vector3, type Scene,
 } from 'three';
-import { TRACKS } from '../config/track';
-import { itemConfig } from '../config/items';
+import { BOX_KINDS, itemConfig, type BoxKind } from '../config/items';
 import { merge, paint } from '../core/geometry';
 import { smoothstep } from '../core/math';
 import type { TrackPath } from '../tracks/TrackPath';
@@ -12,11 +11,21 @@ import type { ItemField } from './ItemField';
 
 export interface CarPlace { x: number; z: number; progress: number }
 
-/** Draws item boxes, oil slicks and rockets. */
+/** How long the ring of an EMP takes to spread. */
+const PULSE_TIME = 0.7;
+
+const BOX_LOOKS: Record<BoxKind, { face: string; text: string; sign: string; glow: number }> = {
+  yellow: { face: '#ecb73c', text: '#22242a', sign: '?', glow: 0x6b4a08 },
+  blue: { face: '#2a86c8', text: '#ffffff', sign: 'x2', glow: 0x0c3f6e },
+  red: { face: '#d03a2c', text: '#ffffff', sign: '!', glow: 0x6b1008 },
+};
+
+/** Draws item boxes, traps, rockets and EMP rings. */
 export class ItemView {
   private readonly group = new Group();
-  private readonly boxes: InstancedMesh;
-  private readonly oils = new Map<string, Object3D>();
+  private readonly boxes = {} as Record<BoxKind, InstancedMesh>;
+  private readonly traps = new Map<string, Object3D>();
+  private readonly pulses = new Map<string, Object3D>();
   private readonly rockets = new Map<string, Object3D>();
   private readonly smoke: SmokePool;
   private readonly oilGeometry = oilGeometry();
@@ -25,16 +34,25 @@ export class ItemView {
   });
   private readonly rocketGeometry = rocketGeometry();
   private readonly rocketMaterial = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5 });
+  private readonly mineGeometry = mineGeometry();
+  private readonly mineLight = new SphereGeometry(0.24, 8, 6).translate(0, 0.5, 0);
+  private readonly mineLightMaterial = new MeshBasicMaterial({ toneMapped: false });
+  private readonly pulseGeometry = new CylinderGeometry(1, 1, 1, 48, 1, true);
   private readonly item = new Object3D();
   private time = 0;
 
   constructor(scene: Scene, public path: TrackPath) {
-    const count = Math.max(...TRACKS.map((t) => t.itemRows.length)) * itemConfig.lanes.length;
-    const material = new MeshStandardMaterial({ map: boxTexture(), roughness: 0.4, emissive: 0x6b4a08, emissiveIntensity: 0.6 });
-    this.boxes = new InstancedMesh(new BoxGeometry(1.25, 1.25, 1.25), material, count);
-    this.boxes.castShadow = true;
-    this.boxes.frustumCulled = false;
-    this.group.add(this.boxes);
+    const cube = new BoxGeometry(1.25, 1.25, 1.25);
+    for (const kind of BOX_KINDS) {
+      const { face, text, sign, glow } = BOX_LOOKS[kind];
+      const count = itemConfig.rows.flat().filter(([, , k = 'yellow']) => k === kind).length;
+      const material = new MeshStandardMaterial({ map: boxTexture(face, text, sign), roughness: 0.4, emissive: glow, emissiveIntensity: 0.6 });
+      const mesh = new InstancedMesh(cube, material, count);
+      mesh.castShadow = true;
+      mesh.frustumCulled = false;
+      this.boxes[kind] = mesh;
+      this.group.add(mesh);
+    }
     this.group.visible = false;
     scene.add(this.group);
     this.smoke = new SmokePool(scene, 120, 0xe8b98a, 0.45);
@@ -43,7 +61,8 @@ export class ItemView {
   hide(): void {
     this.group.visible = false;
     this.smoke.clear();
-    this.sync(this.oils, new Map(), () => new Object3D());
+    this.sync(this.traps, new Map(), () => new Object3D());
+    this.sync(this.pulses, new Map(), () => new Object3D());
     this.sync(this.rockets, new Map(), () => new Object3D());
   }
 
@@ -52,7 +71,7 @@ export class ItemView {
     this.group.visible = true;
     this.time += dt;
 
-    this.boxes.count = field.boxes.length;
+    const shown: Record<BoxKind, number> = { yellow: 0, blue: 0, red: 0 };
     field.boxes.forEach((b, i) => {
       // Boxes pop back up instead of appearing suddenly
       const scale = 1 - smoothstep(0, 0.3, b.returnsIn);
@@ -60,16 +79,37 @@ export class ItemView {
       this.item.rotation.set(0.35, this.time * 1.3 + i, 0);
       this.item.scale.setScalar(Math.max(0.001, scale));
       this.item.updateMatrix();
-      this.boxes.setMatrixAt(i, this.item.matrix);
+      this.boxes[b.kind].setMatrixAt(shown[b.kind]++, this.item.matrix);
     });
-    this.boxes.instanceMatrix.needsUpdate = true;
+    for (const kind of BOX_KINDS) this.boxes[kind].instanceMatrix.needsUpdate = true;
 
-    this.sync(this.oils, field.oils, (oil) => {
-      const mesh = new Mesh(this.oilGeometry, this.oilMaterial);
-      mesh.position.set(oil.x, this.path.project(oil.x, oil.z).height + 0.03, oil.z);
-      mesh.rotation.y = oil.x;
+    this.mineLightMaterial.color.set(this.time % 0.7 < 0.35 ? 0xff3020 : 0x4a0c08);
+    this.sync(this.traps, field.traps, (trap) => {
+      const mesh = trap.kind === 'oil' ? new Mesh(this.oilGeometry, this.oilMaterial) : new Mesh(this.mineGeometry, this.rocketMaterial);
+      if (trap.kind === 'mine') {
+        mesh.castShadow = true;
+        mesh.add(new Mesh(this.mineLight, this.mineLightMaterial));
+      }
+      mesh.position.set(trap.x, this.path.project(trap.x, trap.z).height + 0.03, trap.z);
+      mesh.rotation.y = trap.x;
       return mesh;
     });
+
+    const visible = new Map([...field.pulses].filter(([, p]) => p.age < PULSE_TIME));
+    this.sync(this.pulses, visible, (pulse) => {
+      const mesh = new Mesh(this.pulseGeometry, new MeshBasicMaterial({
+        color: 0x59c8ff, transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide, toneMapped: false,
+      }));
+      mesh.position.set(pulse.x, this.path.project(pulse.x, pulse.z).height + 0.6, pulse.z);
+      return mesh;
+    });
+    for (const [id, pulse] of visible) {
+      const mesh = this.pulses.get(id) as Mesh<CylinderGeometry, MeshBasicMaterial>;
+      const t = pulse.age / PULSE_TIME;
+      const size = 1 + itemConfig.empRadius * (1 - (1 - t) ** 2);
+      mesh.scale.set(size, 1.6, size);
+      mesh.material.opacity = 0.75 * (1 - t);
+    }
 
     this.sync(this.rockets, field.rockets, () => {
       const mesh = new Mesh(this.rocketGeometry, this.rocketMaterial);
@@ -121,19 +161,19 @@ export class ItemView {
   }
 }
 
-function boxTexture(): CanvasTexture {
+function boxTexture(face: string, text: string, sign: string): CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#22242a';
   ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#ecb73c';
+  ctx.fillStyle = face;
   ctx.fillRect(9, 9, 110, 110);
-  ctx.fillStyle = '#22242a';
-  ctx.font = "bold 96px Bahnschrift, 'Arial Narrow', sans-serif";
+  ctx.fillStyle = text;
+  ctx.font = "bold 92px Bahnschrift, 'Arial Narrow', sans-serif";
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('?', 64, 70);
+  ctx.fillText(sign, 64, 70, 100);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 4;
@@ -154,6 +194,16 @@ function oilGeometry(): CircleGeometry {
   for (let i = 1; i < position.count; i++) colors.set(i % 3 ? [0.16, 0.04, 0.3] : [0.03, 0.26, 0.2], i * 3);
   g.setAttribute('color', new BufferAttribute(colors, 3));
   return g;
+}
+
+function mineGeometry() {
+  const spikes = Array.from({ length: 8 }, (_, i) =>
+    paint(new ConeGeometry(0.1, 0.4, 5).rotateX(Math.PI / 2).translate(0, 0.22, 0.85).rotateY((i * Math.PI) / 4), 0xd8d3c6));
+  return merge([
+    paint(new CylinderGeometry(0.5, 0.78, 0.4, 10).translate(0, 0.2, 0), 0x33363f),
+    paint(new CylinderGeometry(0.8, 0.8, 0.1, 10).translate(0, 0.2, 0), 0xc7392f),
+    ...spikes,
+  ]);
 }
 
 /** Points towards +Z. */

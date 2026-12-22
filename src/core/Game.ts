@@ -4,13 +4,13 @@ import { cssColor } from '../config/players';
 import { findTrack, TRACKS } from '../config/track';
 import { Keyboard, type Action } from '../input/Keyboard';
 import { itemConfig } from '../config/items';
-import { ItemField, type ItemEvent } from '../items/ItemField';
+import { ItemField, type ItemEvent, type ItemHit } from '../items/ItemField';
 import { ItemView } from '../items/ItemView';
 import { Opponents } from '../net/Opponents';
 import { packSnapshot, type PlayerInfo, type RoomInfo } from '../net/protocol';
 import { RoomClient } from '../net/RoomClient';
 import { localVelocity, noControls, type CarState, type Controls } from '../physics/carPhysics';
-import { addImpact, isDamaged, type Damage } from '../physics/damage';
+import { addImpact, isDamaged, noDamage, type Damage } from '../physics/damage';
 import { loadTrackChoice, saveTrackChoice } from '../race/trackChoice';
 import { loadBestLap, saveBestLap } from '../race/bestLapStore';
 import { CarSimulation, gridPlace, STEP, type PitStatus } from '../race/Simulation';
@@ -28,6 +28,8 @@ import { View } from './View';
 const MAX_FRAME = 0.1;
 const SEND_INTERVAL = 1 / 20;
 const STANDINGS_INTERVAL = 0.25;
+
+const HIT_NAMES: Record<ItemHit['by'], string> = { oil: 'oil slick', rocket: 'rocket', mine: 'mine', emp: 'EMP', blast: 'explosion' };
 
 /** An online race that this player is driving in. */
 interface OnlineRace {
@@ -262,33 +264,40 @@ export class Game {
     const rank = order.length > 1 ? place / (order.length - 1) : 0.5;
     const { events, picked, hit } = items.step(STEP, car, this.race.progress, rank);
     for (const e of events) this.room?.send({ t: 'item', e });
-    if (picked) {
+    if (picked.length) {
       this.hud.setItems(items.held);
       this.audio.beep(740, 0.1);
       this.audio.beep(1110, 0.18, 0.08);
+      if (picked.length > 1) this.audio.beep(1480, 0.2, 0.16);
     }
     if (!hit) return;
-    const name = hit.by === 'oil' ? 'oil slick' : 'rocket';
+    const name = HIT_NAMES[hit.by];
     if (hit.blocked) this.hud.notice(`Blocked the ${name}`, 'faster', 1600);
     else {
       const who = order.find((p) => p.id === hit.owner)?.name;
-      this.hud.notice(hit.owner === me.id ? 'You hit your own oil slick' : `Hit by ${who ? `${who}'s` : 'a'} ${name}`, 'slower', 2000);
-      this.camera.hit(12);
-      if (hit.by === 'rocket') this.sim.damage = addImpact(this.sim.damage, itemConfig.rocketImpact, -1, 0);
+      const own = hit.by === 'blast' ? 'The red box blew up' : `You hit your own ${name}`;
+      this.hud.notice(hit.owner === me.id ? own : `Hit by ${who ? `${who}'s` : 'a'} ${name}`, 'slower', 2000);
+      this.camera.hit(hit.by === 'emp' ? 5 : 12);
+      // Rockets come from behind. Mines and boxes are driven into.
+      this.sim.damage = addImpact(this.sim.damage, itemConfig.impact[hit.by], hit.by === 'rocket' ? -1 : 1, 0);
     }
     this.audio.hit(hit.blocked ? 4 : 12);
-    if (hit.by === 'rocket') this.itemView.burst(car.x, this.sim.projection.height, car.z);
+    if (hit.by !== 'oil' && hit.by !== 'emp') this.itemView.burst(car.x, this.sim.projection.height, car.z);
   }
 
   private useItem(slot: number): void {
     const { online, race } = this;
     if (!online?.items?.held[slot] || online.finished || !race.running) return;
+    const { held } = online.items;
+    const item = held[slot];
+    if (item === 'repair' && !isDamaged(this.sim.damage)) return this.hud.notice('Nothing to repair');
     const place = online.order.findIndex((p) => p.id === online.me.id);
     const ahead = online.order.slice(0, Math.max(0, place)).filter((p) => p.finish === null).at(-1);
     const event = online.items.use(slot, this.sim.car, race.progress, this.sim.projection.lateral, ahead?.id ?? null);
     // Still held if it could not be used, for example while spinning
-    if (online.items.held[slot]) return;
-    this.hud.setItems(online.items.held);
+    if (held[slot] === item) return;
+    if (item === 'repair') this.sim.damage = noDamage();
+    this.hud.setItems(held);
     this.audio.beep(520, 0.12);
     if (event) this.room?.send({ t: 'item', e: event });
   }
@@ -296,11 +305,18 @@ export class Game {
   private onItemEvent(from: string, event: ItemEvent): void {
     const { online } = this;
     if (!online?.items) return;
+    if (event.k === 'box' && event.blast) {
+      const box = online.items.boxes[event.i];
+      if (box) this.itemView.burst(box.x, box.y, box.z);
+    }
+    if (event.k === 'emp') this.audio.beep(180, 0.35);
     if (event.k === 'gone') {
-      const rocket = online.items.rockets.get(event.id);
-      const owner = (rocket ?? online.items.oils.get(event.id))?.owner;
+      const { rockets, traps, pulses } = online.items;
+      const trap = traps.get(event.id);
+      const explodes = rockets.has(event.id) || trap?.kind === 'mine';
+      const owner = (rockets.get(event.id) ?? trap ?? pulses.get(event.id))?.owner;
       const victim = this.opponents.list().find((o) => o.player.id === from);
-      if (victim && rocket) this.itemView.burst(victim.x, this.path.project(victim.x, victim.z).height, victim.z);
+      if (victim && explodes) this.itemView.burst(victim.x, this.path.project(victim.x, victim.z).height, victim.z);
       if (victim && owner === online.me.id && !online.finished) {
         const { name } = victim.player;
         this.hud.notice(event.hit ? `You hit ${name}` : `${name} blocked it`, event.hit ? 'faster' : '', 1600);

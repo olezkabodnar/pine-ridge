@@ -44,14 +44,25 @@ Choose **Race online with friends**, then create a room and share its link or 4-
 
 ### Item boxes
 
-The host can turn these off before a race. A car can hold two items.
+The host can turn these off before a race. Each map has 28 boxes, and a car can hold two items.
+
+| Box | What it gives |
+|---|---|
+| Yellow | One item |
+| Blue | Fills every empty slot. Next to the rail |
+| Red | A strong item, but one in four blows up |
 
 | Item | Effect |
 |---|---|
 | Nitro | Fills the nitro tank |
-| Shield | For 8 seconds, blocks one hit and all damage from the rails |
+| Shield | For 8 seconds, blocks one hit, EMP or explosion and all damage from the rails |
 | Oil slick | Dropped behind you. Cars that touch it spin |
 | Rocket | Chases the car one place ahead, spins it and damages the rear |
+| Triple rocket | Three rockets, fired one at a time |
+| Mine | Dropped behind you. Spins and damages the car that hits it |
+| EMP | Cars within 40 m lose their nitro and half their top speed for 3 seconds |
+| Repair kit | Fixes all damage |
+| Ghost | For 5 seconds you drive through cars, and items cannot hit you |
 
 Cars further back get rockets and nitro more often. The leader never gets a rocket.
 
@@ -108,6 +119,6 @@ tests/            Unit tests, including an autopilot that drives full laps
 
 - **Handling:** `src/config/car.ts`. For more drift, lower `grip` or `handbrakeGrip`; for tighter corners, raise `maxLateralAccel`. Nitro strength, duration and refill times are there too.
 - **Damage:** `src/config/damage.ts` sets how hard a hit must be and how much performance it costs, when parts fall off and how fast the pits repair.
-- **Items:** `src/config/items.ts` sets the odds, and how strong each item is.
-- **Tracks:** `src/config/track.ts` sets each layout, how slippery it is and where the item boxes are. The tests check that corners are wide enough, slopes are gentle and sections do not overlap.
+- **Items:** `src/config/items.ts` sets the rows of boxes, the odds, and how strong each item is.
+- **Tracks:** `src/config/track.ts` sets each layout and how slippery it is. The tests check that corners are wide enough, slopes are gentle and sections do not overlap.
 - **Looks:** `src/tracks/themes.ts` sets the sky, light and colours of each map.

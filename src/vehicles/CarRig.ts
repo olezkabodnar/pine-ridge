@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, BufferAttribute, Color, DoubleSide, IcosahedronGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry,
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry,
   type Scene, type Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -33,13 +33,17 @@ export class CarRig {
   private readonly tag = createNameTag();
   private readonly bubble = createShield();
   private readonly beams = createBeams();
+  private readonly sparks = createSparks();
+  private readonly paintwork = new Set<MeshStandardMaterial>();
+  private ghost = false;
   private damage = noDamage();
 
   constructor(scene: Scene, path: TrackPath, night: boolean, private readonly slot: number) {
     this.view = new CarView(scene, path, PLAYER_COLORS[slot]);
     this.tyres = new TyreEffects(scene);
     this.smoke = new EngineSmoke(scene);
-    this.root.add(this.tag.sprite, this.bubble, this.beams);
+    this.root.traverse((o) => o instanceof Mesh && o.material instanceof MeshStandardMaterial && this.paintwork.add(o.material));
+    this.root.add(this.tag.sprite, this.bubble, this.beams, this.sparks);
     this.beams.visible = night;
     this.setName(null);
   }
@@ -68,6 +72,16 @@ export class CarRig {
     this.root.visible = true;
   }
 
+  private setGhost(on: boolean): void {
+    if (on === this.ghost) return;
+    this.ghost = on;
+    for (const material of this.paintwork) {
+      material.transparent = on;
+      material.opacity = on ? 0.38 : 1;
+      material.needsUpdate = true;
+    }
+  }
+
   hide(): void {
     this.root.visible = false;
     this.clear();
@@ -92,6 +106,9 @@ export class CarRig {
     const ending = current.shield !== 1 && current.shield < 1.5;
     this.bubble.visible = current.shield > 0 && !(ending && current.shield % 0.3 < 0.12);
     this.bubble.rotation.y += dt * 0.8;
+    this.setGhost(current.ghost > 0);
+    this.sparks.visible = current.emp > 0;
+    if (current.emp > 0) moveSparks(this.sparks);
     const { forward, right } = localVelocity(current);
     const sliding = Math.hypot(forward, right) < 4 || frame.offRoad ? 0 : clamp((Math.abs(right) - 3.4) / 5, 0, 1);
     this.tyres.update(this.pose, sliding, eye, dt);
@@ -121,6 +138,35 @@ function createBeams(): Mesh {
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16,
   });
   return new Mesh(mergeGeometries(pools), material);
+}
+
+const BOLTS = 7;
+const BOLT_POINTS = 5;
+
+/** Small lightning bolts around a car hit by an EMP. */
+function createSparks(): LineSegments {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(BOLTS * (BOLT_POINTS - 1) * 6), 3).setUsage(DynamicDrawUsage));
+  const lines = new LineSegments(geometry, new LineBasicMaterial({ color: 0x9be4ff, toneMapped: false }));
+  lines.frustumCulled = false;
+  lines.visible = false;
+  return lines;
+}
+
+function moveSparks({ geometry }: LineSegments): void {
+  const position = geometry.getAttribute('position');
+  const jump = (size: number) => (Math.random() - 0.5) * size;
+  let i = 0;
+  for (let bolt = 0; bolt < BOLTS; bolt++) {
+    let from = [jump(2.2), 0.4 + Math.random() * 1.1, jump(4.4)];
+    for (let k = 1; k < BOLT_POINTS; k++) {
+      const to = [from[0] + jump(0.9), from[1] + jump(0.7), from[2] + jump(0.9)];
+      position.setXYZ(i++, from[0], from[1], from[2]);
+      position.setXYZ(i++, to[0], to[1], to[2]);
+      from = to;
+    }
+  }
+  position.needsUpdate = true;
 }
 
 function createShield(): Mesh {

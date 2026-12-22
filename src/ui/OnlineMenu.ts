@@ -29,7 +29,7 @@ const template = `
     <p class="hint" data-id="localHint">This link only works on this computer. Friends need the address where the game is hosted.</p>
     <div data-id="tracks"></div>
     <label class="check" data-id="itemsLabel"><input type="checkbox" data-id="items" /> Item boxes</label>
-    <p class="hint" data-id="itemsHint">Drive through a yellow box to get an item. You can hold two: use them with <kbd>E</kbd> and <kbd>Q</kbd>.</p>
+    <p class="hint" data-id="itemsHint">Yellow gives one item. Blue fills both slots. Red gives a strong item, but may blow up. Use items with <kbd>E</kbd> and <kbd>Q</kbd>.</p>
     <div class="actions">
       <button data-id="startRace">Start race</button>
       <button data-id="leaveRoom" class="quiet">Leave room</button>

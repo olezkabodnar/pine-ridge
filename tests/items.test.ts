@@ -18,25 +18,31 @@ const wait = (f: ItemField, seconds: number, car = newCar(), progress = 0) => {
 };
 
 describe('item boxes', () => {
-  it.each(TRACKS)('all lie on the road at $name', (track) => {
+  it.each(TRACKS)('are within reach at $name', (track) => {
     const path = new TrackPath(track);
     const field = new ItemField(path, 'me');
-    expect(field.boxes).toHaveLength(16);
-    for (const b of field.boxes) expect(Math.abs(path.project(b.x, b.z).lateral)).toBeLessThan(pineRidge.roadHalfWidth - 1);
+    expect(field.boxes).toHaveLength(28);
+    for (const b of field.boxes) {
+      const { lateral } = path.project(b.x, b.z);
+      // Blue boxes are next to the rail, but the car must still reach them
+      expect(Math.abs(lateral)).toBeLessThan(b.kind === 'blue' ? track.barrierOffset - 2 : track.roadHalfWidth - 1);
+    }
+    const count = (kind: string) => field.boxes.filter((b) => b.kind === kind).length;
+    expect([count('yellow'), count('blue'), count('red')]).toEqual([24, 2, 2]);
   });
 
   it('give one item, disappear for everyone, and come back', () => {
     const mine = new ItemField(path, 'me');
     const theirs = new ItemField(path, 'you');
-    const { x, z } = mine.boxes[5];
+    const { x, z } = mine.boxes[1];
     const { picked, events } = mine.step(DT, newCar(x, z), 0, 0.5);
-    expect(picked).not.toBeNull();
-    expect(mine.held).toEqual([picked, null]);
-    expect(events).toEqual([{ k: 'box', i: 5 }]);
+    expect(picked).toHaveLength(1);
+    expect(mine.held).toEqual([picked[0], null]);
+    expect(events).toEqual([{ k: 'box', i: 1 }]);
     events.forEach((e) => theirs.receive(e, 'me'));
-    expect(theirs.step(DT, newCar(x, z), 0, 0.5).picked).toBeNull();
+    expect(theirs.step(DT, newCar(x, z), 0, 0.5).picked).toEqual([]);
     wait(theirs, itemConfig.boxReturn);
-    expect(theirs.step(DT, newCar(x, z), 0, 0.5).picked).not.toBeNull();
+    expect(theirs.step(DT, newCar(x, z), 0, 0.5).picked).toHaveLength(1);
   });
 
   it('fill the second slot next, and are left alone when both are full', () => {
@@ -48,10 +54,36 @@ describe('item boxes', () => {
     expect(field.step(DT, newCar(field.boxes[0].x, field.boxes[0].z), 0, 0).events).toEqual([]);
   });
 
+  const open = (kind: string, random: () => number, car = newCar()) => {
+    const field = new ItemField(path, 'me', random);
+    Object.assign(car, field.boxes.find((b) => b.kind === kind)!);
+    return { field, car, ...field.step(DT, car, 0, 1) };
+  };
+
+  it('blue ones fill every empty slot', () => {
+    const { field, picked } = open('blue', () => 0.5);
+    expect(picked).toHaveLength(2);
+    expect(field.held).toEqual(picked);
+  });
+
+  it('red ones give a strong item or blow up', () => {
+    expect(['triple', 'emp', 'rocket', 'ghost']).toContain(open('red', () => 0.9).picked[0]);
+    const blown = open('red', () => 0.1);
+    expect(blown.picked).toEqual([]);
+    expect(blown.hit).toEqual({ by: 'blast', owner: 'me', blocked: false });
+    expect(blown.events).toEqual([expect.objectContaining({ k: 'box', blast: true })]);
+    expect(blown.car.stun).toBeGreaterThan(0);
+    const shielded = open('red', () => 0.1, Object.assign(newCar(), { shield: 5 }));
+    expect(shielded.hit!.blocked).toBe(true);
+    expect(shielded.car).toMatchObject({ stun: 0, shield: 0 });
+  });
+
   it('never give the leader a rocket, and favour the last car', () => {
-    const share = (rank: number) => Array.from({ length: 1000 }, (_, i) => drawItem(rank, () => i / 1000)).filter((k) => k === 'rocket').length / 1000;
+    const share = (rank: number, odds = itemConfig.odds) =>
+      Array.from({ length: 1000 }, (_, i) => drawItem(rank, () => i / 1000, odds)).filter((k) => k === 'rocket' || k === 'triple').length / 1000;
     expect(share(0)).toBe(0);
-    expect(share(1)).toBeCloseTo(0.4, 1);
+    expect(share(0, itemConfig.redOdds)).toBe(0);
+    expect(share(1)).toBeCloseTo(0.37, 1);
   });
 });
 
@@ -73,7 +105,7 @@ describe('items', () => {
     expect(hit).toEqual({ by: 'oil', owner: 'me', blocked: false });
     expect(victim.stun).toBeGreaterThan(0);
     events.forEach((e) => mine.receive(e, 'you'));
-    expect(mine.oils.size + theirs.oils.size).toBe(0);
+    expect(mine.traps.size + theirs.traps.size).toBe(0);
   });
 
   it('a rocket catches only its target', () => {
@@ -116,6 +148,57 @@ describe('items', () => {
     expect(field.step(DT, car, 0, 0).hit!.blocked).toBe(true);
   });
 
+  it('a triple fires three rockets, one at a time', () => {
+    const field = new ItemField(path, 'me');
+    field.held[0] = 'triple';
+    const left = [1, 2, 3].map(() => {
+      expect(field.use(0, newCar(), 0, 0, 'you')).toMatchObject({ k: 'rocket', target: 'you' });
+      return field.held[0];
+    });
+    expect(left).toEqual(['rocket2', 'rocket', null]);
+    expect(field.rockets.size).toBe(3);
+  });
+
+  it('a mine spins the car for longer than oil', () => {
+    const field = new ItemField(path, 'you');
+    const car = newCar(0, 0);
+    field.receive({ k: 'mine', id: 'm', x: 0, z: 0 }, 'me');
+    expect(field.step(DT, car, 0, 0).hit).toEqual({ by: 'mine', owner: 'me', blocked: false });
+    expect(car.stun).toBeGreaterThan(itemConfig.stun.oil);
+  });
+
+  it('an EMP weakens every car nearby once, but not its owner', () => {
+    const pulse = { k: 'emp', id: 'p', x: 0, z: 0 } as const;
+    const hit = (me: string, x: number, state = {}) => {
+      const field = new ItemField(path, me);
+      const car = Object.assign(newCar(x, 0), state);
+      field.receive(pulse, 'me');
+      // Another car reports its hit first
+      field.receive({ k: 'gone', id: 'p', hit: true }, 'third');
+      return { first: field.step(DT, car, 0, 0).hit, second: field.step(DT, car, 0, 0).hit, car };
+    };
+    const near = hit('you', 20);
+    expect(near.first).toEqual({ by: 'emp', owner: 'me', blocked: false });
+    expect(near.second).toBeNull();
+    expect(near.car).toMatchObject({ nitro: 0, emp: itemConfig.empTime, stun: 0 });
+    expect(hit('you', itemConfig.empRadius + 5).first).toBeNull();
+    expect(hit('me', 0).first).toBeNull();
+    expect(hit('you', 20, { shield: 5 }).car).toMatchObject({ emp: 0, shield: 0 });
+  });
+
+  it('nothing hits a ghost, and it keeps its shield', () => {
+    const field = new ItemField(path, 'you');
+    const car = Object.assign(newCar(0, 0), { shield: 5 });
+    field.held[0] = 'ghost';
+    field.use(0, car, 0, 0, null);
+    field.receive({ k: 'mine', id: 'm', x: 0, z: 0 }, 'me');
+    field.receive({ k: 'emp', id: 'p', x: 0, z: 0 }, 'me');
+    field.receive({ k: 'rocket', id: 'r', target: 'you', from: 0, side: 0 }, 'me');
+    for (let i = 0; i < 10; i++) field.step(DT, car, 0, 0);
+    expect(car).toMatchObject({ stun: 0, emp: 0, shield: 5 });
+    expect(field.traps.size).toBe(1);
+  });
+
   it('nitro refills the tank', () => {
     const field = new ItemField(path, 'me');
     const car = Object.assign(newCar(), { nitro: 0 });
@@ -137,6 +220,27 @@ describe('effects on the car', () => {
     expect(car.heading).toBeLessThan(-0.05);
   });
 
+  it('an EMP slows the car and stops nitro for a while', () => {
+    const drive = (emp: number) => {
+      const car = Object.assign(createCarState(0, 0, 0, carConfig), { vz: 60, emp });
+      const input = { ...noControls(), throttle: 1, nitro: true };
+      for (let i = 0; i < 360; i++) stepCar(car, input, carConfig, false, DT);
+      return localVelocity(car).forward;
+    };
+    expect(drive(3)).toBeLessThan(40);
+    expect(drive(0)).toBeGreaterThan(60);
+  });
+
+  it('a ghost drives through cars, and turns solid only when clear of them', () => {
+    const sim = new CarSimulation(path);
+    const other = { ...sim.car };
+    sim.car.ghost = 0.05;
+    for (let i = 0; i < 60; i++) expect(sim.step(noControls(), [other])).toBe(0);
+    expect(sim.car.ghost).toBeGreaterThan(0);
+    for (let i = 0; i < 60; i++) sim.step(noControls(), []);
+    expect(sim.car.ghost).toBe(0);
+  });
+
   it('a shield also protects against the rails', () => {
     const crash = (shield: number) => {
       const sim = new CarSimulation(path);
@@ -152,6 +256,8 @@ describe('effects on the car', () => {
 it('only well-formed item messages are accepted', () => {
   expect(isItemEvent({ k: 'box', i: 3 })).toBe(true);
   expect(isItemEvent({ k: 'rocket', id: 'ab-1', target: '', from: 10, side: 0 })).toBe(true);
-  for (const bad of [null, {}, { k: 'box', i: -1 }, { k: 'box', i: 1.5 }, { k: 'oil', id: 'a', x: NaN, z: 0 }, { k: 'oil', id: '<b>', x: 0, z: 0 },
+  expect(isItemEvent({ k: 'box', i: 3, blast: true })).toBe(true);
+  expect(isItemEvent({ k: 'mine', id: 'ab-1', x: 1, z: 2 })).toBe(true);
+  for (const bad of [{ k: 'box', i: 3, blast: 'x' }, { k: 'emp', id: 'a', x: 1 }, null, {}, { k: 'box', i: -1 }, { k: 'box', i: 1.5 }, { k: 'oil', id: 'a', x: NaN, z: 0 }, { k: 'oil', id: '<b>', x: 0, z: 0 },
     { k: 'rocket', id: 'a', target: 5, from: 0, side: 0 }, { k: 'gone', id: 'a' }, { k: 'bomb' }]) expect(isItemEvent(bad)).toBe(false);
 });

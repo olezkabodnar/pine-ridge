@@ -4,7 +4,7 @@ import type { RaceEvent, TimeTrial } from '../race/TimeTrial';
 import type { PitStatus } from '../race/Simulation';
 import type { TrackPath } from '../tracks/TrackPath';
 import { carConfig } from '../config/car';
-import type { ItemKind } from '../config/items';
+import type { HeldItem } from '../config/items';
 import { escapeHtml, formatDelta, formatTime } from './format';
 import { TrackPicker } from './TrackPicker';
 import { ITEM_ICONS, ITEM_NAMES } from './itemIcons';
@@ -216,7 +216,7 @@ export class Hud {
   }
 
   /** Shows the item slots. Null hides them, for races without items. */
-  setItems(held: readonly (ItemKind | null)[] | null): void {
+  setItems(held: readonly (HeldItem | null)[] | null): void {
     this.el.items.hidden = held === null;
     held?.forEach((item, i) => {
       const slot = this.el.items.children[i];

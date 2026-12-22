@@ -53,7 +53,7 @@ export const SOCKET_PATH = '/play';
 export interface Snapshot {
   /** Sender's clock in milliseconds. */
   time: number;
-  car: Pick<CarState, 'x' | 'z' | 'heading' | 'vx' | 'vz' | 'yawRate' | 'steer' | 'nitroActive' | 'stun' | 'shield'>;
+  car: Pick<CarState, 'x' | 'z' | 'heading' | 'vx' | 'vz' | 'yawRate' | 'steer' | 'nitroActive' | 'stun' | 'shield' | 'emp' | 'ghost'>;
   controls: Pick<Controls, 'handbrake'> & { braking: boolean };
   offRoad: boolean;
   damage: Damage;
@@ -66,7 +66,7 @@ const round = (v: number, digits: number) => Number(v.toFixed(digits));
 
 /** Snapshots are sent many times a second, so they travel as a short list of numbers. */
 export function packSnapshot({ time, car, controls, offRoad, damage, progress }: Snapshot): number[] {
-  const flags = (car.nitroActive ? 1 : 0) | (controls.braking ? 2 : 0) | (controls.handbrake ? 4 : 0) | (offRoad ? 8 : 0) | (car.shield > 0 ? 16 : 0) | (car.stun > 0 ? 32 : 0);
+  const flags = (car.nitroActive ? 1 : 0) | (controls.braking ? 2 : 0) | (controls.handbrake ? 4 : 0) | (offRoad ? 8 : 0) | (car.shield > 0 ? 16 : 0) | (car.stun > 0 ? 32 : 0) | (car.emp > 0 ? 64 : 0) | (car.ghost > 0 ? 128 : 0);
   return [
     Math.round(time), round(car.x, 2), round(car.z, 2), round(car.heading, 3), round(car.vx, 2), round(car.vz, 2),
     round(car.yawRate, 3), round(car.steer, 2), flags,
@@ -83,9 +83,9 @@ const isId = (v: unknown) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
 export function isItemEvent(value: unknown): value is ItemEvent {
   if (typeof value !== 'object' || value === null) return false;
   const e = value as Record<string, unknown>;
-  if (e.k === 'box') return Number.isInteger(e.i) && (e.i as number) >= 0 && (e.i as number) < 100;
+  if (e.k === 'box') return Number.isInteger(e.i) && (e.i as number) >= 0 && (e.i as number) < 100 && (e.blast === undefined || e.blast === true);
   if (!isId(e.id)) return false;
-  if (e.k === 'oil') return Number.isFinite(e.x) && Number.isFinite(e.z);
+  if (e.k === 'oil' || e.k === 'mine' || e.k === 'emp') return Number.isFinite(e.x) && Number.isFinite(e.z);
   if (e.k === 'rocket') return (e.target === '' || isId(e.target)) && Number.isFinite(e.from) && Number.isFinite(e.side);
   return e.k === 'gone' && typeof e.hit === 'boolean';
 }
@@ -94,7 +94,7 @@ export function unpackSnapshot(s: number[]): Snapshot {
   const [time, x, z, heading, vx, vz, yawRate, steer, flags, front, rear, left, right, progress] = s;
   return {
     time,
-    car: { x, z, heading, vx, vz, yawRate, steer, nitroActive: (flags & 1) > 0, shield: flags & 16 ? 1 : 0, stun: flags & 32 ? 1 : 0 },
+    car: { x, z, heading, vx, vz, yawRate, steer, nitroActive: (flags & 1) > 0, shield: flags & 16 ? 1 : 0, stun: flags & 32 ? 1 : 0, emp: flags & 64 ? 1 : 0, ghost: flags & 128 ? 1 : 0 },
     controls: { braking: (flags & 2) > 0, handbrake: (flags & 4) > 0 },
     offRoad: (flags & 8) > 0,
     damage: { front, rear, left, right },

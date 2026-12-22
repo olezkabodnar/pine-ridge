@@ -30,6 +30,10 @@ export const carConfig = {
   stunGripFactor: 0.25,
   stunDecel: 11,
 
+  /** While the engine is weak after an EMP: share of top speed left, and how fast the car slows down to it. */
+  empTopSpeed: 0.5,
+  empDecel: 8,
+
   offRoadGripFactor: 0.6,
   offRoadDrag: 0.55,
 

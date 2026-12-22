@@ -29,12 +29,16 @@ export interface CarState {
   stun: number;
   /** Seconds of shield left. */
   shield: number;
+  /** Seconds left of a weak engine and no nitro. */
+  emp: number;
+  /** Seconds left of passing through cars and items. */
+  ghost: number;
 }
 
 export const noControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false });
 
 export function createCarState(x: number, z: number, heading: number, cfg: CarConfig): CarState {
-  return { x, z, heading, vx: 0, vz: 0, yawRate: 0, steer: 0, grip: cfg.grip, nitro: 1, nitroActive: false, stun: 0, shield: 0 };
+  return { x, z, heading, vx: 0, vz: 0, yawRate: 0, steer: 0, grip: cfg.grip, nitro: 1, nitroActive: false, stun: 0, shield: 0, emp: 0, ghost: 0 };
 }
 
 /** Velocity split into the car's own forward and right directions. */
@@ -61,7 +65,11 @@ export function stepCar(s: CarState, c: Controls, cfg: CarConfig, offRoad: boole
   s.shield = Math.max(0, s.shield - dt);
   const stunned = s.stun > 0;
   s.stun = Math.max(0, s.stun - dt);
+  s.ghost = Math.max(0, s.ghost - dt);
+  const weak = s.emp > 0;
+  s.emp = Math.max(0, s.emp - dt);
   if (stunned) c = noControls();
+  else if (weak) c = { ...c, nitro: false };
 
   // Steering
   const returning = c.steer === 0 || c.steer * s.steer < 0;
@@ -79,10 +87,11 @@ export function stepCar(s: CarState, c: Controls, cfg: CarConfig, offRoad: boole
 
   // Forward force. Above top speed, for example after nitro, the car slows back down to it.
   updateNitro(s, c, cfg, offRoad, dt);
-  const topSpeed = cfg.topSpeed + (s.nitroActive ? cfg.nitro.extraTopSpeed : 0);
+  const topSpeed = cfg.topSpeed * (weak ? cfg.empTopSpeed : 1) + (s.nitroActive ? cfg.nitro.extraTopSpeed : 0);
   const engine = cfg.engineAccel + (s.nitroActive ? cfg.nitro.extraAccel : 0);
   let { forward, right } = localVelocity(s);
-  if (c.throttle > 0) {
+  if (weak && forward > topSpeed) forward = approach(forward, topSpeed, cfg.empDecel * dt);
+  else if (c.throttle > 0) {
     const power = forward < 0 ? cfg.brakeDecel : engine * (1 - (forward / topSpeed) ** 2);
     forward += c.throttle * power * dt;
   }

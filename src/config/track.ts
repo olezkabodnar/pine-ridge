@@ -10,8 +10,6 @@ export interface TrackConfig {
   theme: ThemeName;
   /** Multiplies the car's cornering limit and sideways grip. 1 is dry asphalt. */
   surface: { cornering: number; grip: number };
-  /** Distances of the rows of item boxes from the start line. */
-  itemRows: number[];
   /** Centre line as [x, z, height]. The first point is the start line. */
   points: TrackPoint[];
   roadHalfWidth: number;
@@ -29,7 +27,6 @@ export const pineRidge: TrackConfig = {
   tagline: 'Fast and flowing',
   theme: 'forest',
   surface: { cornering: 1, grip: 1 },
-  itemRows: [230, 610, 1010, 1390],
   points: [
     [0, 0, 0],
     [0, 130, 1],
@@ -64,7 +61,6 @@ export const neonHarbor: TrackConfig = {
   tagline: 'Night city, sharp corners',
   theme: 'city',
   surface: { cornering: 1, grip: 1 },
-  itemRows: [330, 720, 1130, 1560],
   points: circuit([
     [0, 200, 38, 0],
     [130, 200, 38, 0],
@@ -93,7 +89,6 @@ export const frostpeak: TrackConfig = {
   tagline: 'Slippery mountain pass',
   theme: 'snow',
   surface: { cornering: 0.88, grip: 0.7 },
-  itemRows: [330, 760, 1180, 1600],
   points: circuit([
     [0, 180, 45, 0],
     [60, 250, 40, 5],
