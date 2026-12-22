@@ -83,7 +83,7 @@ function gantry(span: number): Group {
 }
 
 /** Seats face local -X. */
-function grandstand(length: number): Group {
+export function grandstand(length: number): Group {
   const group = new Group();
   const rows = 7;
   const parts: BufferGeometry[] = [];

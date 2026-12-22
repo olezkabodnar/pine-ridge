@@ -1,8 +1,9 @@
+import type { ArenaControls } from '../arena/ArenaCar';
 import type { Controls } from '../physics/carPhysics';
 
-export type Action = 'start' | 'restart' | 'pause' | 'mute' | 'item1' | 'item2';
+export type Action = 'start' | 'restart' | 'pause' | 'mute' | 'item1' | 'item2' | 'camera';
 
-const ACTIONS: Record<string, Action> = { Enter: 'start', KeyR: 'restart', Escape: 'pause', KeyP: 'pause', KeyM: 'mute', KeyE: 'item1', KeyQ: 'item2' };
+const ACTIONS: Record<string, Action> = { Enter: 'start', KeyR: 'restart', Escape: 'pause', KeyP: 'pause', KeyM: 'mute', KeyE: 'item1', KeyQ: 'item2', KeyC: 'camera' };
 const DRIVING = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyN']);
 
 export class Keyboard {
@@ -15,10 +16,8 @@ export class Keyboard {
       if (target instanceof HTMLInputElement) return;
       if (target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (DRIVING.has(e.code)) {
-        this.held.add(e.code);
-        e.preventDefault();
-      }
+      this.held.add(e.code);
+      if (DRIVING.has(e.code)) e.preventDefault();
       const action = ACTIONS[e.code];
       if (action && !e.repeat) {
         e.preventDefault();
@@ -27,6 +26,11 @@ export class Keyboard {
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     window.addEventListener('blur', () => this.held.clear());
+  }
+
+  /** In the arena, Space jumps and E or Q is the handbrake. */
+  readArena(): ArenaControls {
+    return { ...this.read(), jump: this.held.has('Space'), handbrake: this.held.has('KeyE') || this.held.has('KeyQ') };
   }
 
   read(): Controls {

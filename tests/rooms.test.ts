@@ -17,7 +17,7 @@ class FakeClient implements Client {
   }
 }
 
-const state = [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5];
+const state = [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0];
 let rooms: Rooms;
 beforeEach(() => {
   vi.useFakeTimers();

@@ -4,4 +4,5 @@ export const MAX_PLAYERS = PLAYER_COLORS.length;
 export const RACE_LAPS = 3;
 export const MAX_NAME_LENGTH = 14;
 
-export const cssColor = (slot: number) => `#${PLAYER_COLORS[slot].toString(16).padStart(6, '0')}`;
+export const toCss = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
+export const cssColor = (slot: number) => toCss(PLAYER_COLORS[slot]);

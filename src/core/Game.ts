@@ -1,6 +1,9 @@
+import type { ArenaControls } from '../arena/ArenaCar';
+import { ArenaMode } from '../arena/ArenaMode';
 import { GameAudio } from '../audio/GameAudio';
 import { ChaseCamera } from '../camera/ChaseCamera';
-import { cssColor } from '../config/players';
+import { ARENA_ID } from '../config/arena';
+import { cssColor, PLAYER_COLORS } from '../config/players';
 import { findTrack, TRACKS } from '../config/track';
 import { Keyboard, type Action } from '../input/Keyboard';
 import { itemConfig } from '../config/items';
@@ -49,6 +52,9 @@ export class Game {
   race: TimeTrial;
   /** Where driving input comes from. */
   driver: () => Controls;
+  arenaDriver: () => ArenaControls;
+  /** The ball game. While it is active, everything about races is hidden and stands still. */
+  readonly arena: ArenaMode;
 
   /** Maps that have been shown so far. */
   private readonly worlds = new Map<string, World>();
@@ -99,21 +105,31 @@ export class Game {
       setTrack: (id) => this.room?.send({ t: 'track', id }),
       setItems: (on) => this.room?.send({ t: 'items', on }),
       startRace: () => this.room?.send({ t: 'start' }),
+      changeTeam: () => this.room?.send({ t: 'team' }),
       leave: () => this.leaveRoom(),
     });
     this.view.setMirrorFrame(this.hud.mirror);
     const keyboard = new Keyboard((action) => this.onAction(action));
     this.driver = () => keyboard.read();
-    window.addEventListener('blur', () => this.screen === 'racing' && !this.online && this.setScreen('paused'));
+    this.arenaDriver = () => keyboard.readArena();
+    this.arena = new ArenaMode(this.view, this.audio, this.hud, {
+      send: (message) => this.room?.send(message),
+      soloOver: () => this.setScreen('title'),
+    });
+    window.addEventListener('blur', () => this.screen === 'racing' && !this.isOnline && this.setScreen('paused'));
 
     this.sim = new CarSimulation(this.path);
     this.previous = { ...this.sim.car };
     this.race = this.createRace();
-    this.setTrack(this.path.config.id);
+    this.setTrack(loadTrackChoice());
     this.hud.setItems(null);
     this.setScreen('title');
     const invite = new URLSearchParams(location.search).get('room');
     if (invite) this.openOnline(invite);
+  }
+
+  private get isOnline(): boolean {
+    return this.online !== null || this.arena.isOnline;
   }
 
   private get path(): TrackPath {
@@ -133,14 +149,16 @@ export class Game {
     if (action === 'mute') this.hud.notice(this.audio.toggleMute() ? 'Sound off' : 'Sound on');
     else if (action === 'start' && this.screen === 'title') this.beginSolo();
     else if (action === 'start' && this.screen === 'paused') this.setScreen('racing');
-    else if (action === 'restart' && inRace && !this.online) this.beginSolo();
+    else if (action === 'restart' && inRace && !this.isOnline) this.beginSolo();
+    else if (action === 'camera' && inRace && this.arena.active) this.arena.toggleBallCam();
     else if (action === 'item1' && this.screen === 'racing') this.useItem(0);
     else if (action === 'item2' && this.screen === 'racing') this.useItem(1);
     else if (action === 'pause' && inRace) this.setScreen(this.screen === 'paused' ? 'racing' : 'paused');
   }
 
   private beginSolo(): void {
-    this.placeCar(new CarSimulation(this.path));
+    if (this.arena.active) this.arena.startSolo();
+    else this.placeCar(new CarSimulation(this.path));
     this.setScreen('racing');
   }
 
@@ -166,7 +184,8 @@ export class Game {
     this.room = new RoomClient(name, code, {
       onRoom: (room, me) => this.onRoom(room, me),
       onStart: (room, me) => this.beginOnline(room, me),
-      onState: (id, packed) => this.opponents.receive(id, packed, performance.now()),
+      onState: (id, packed) => (this.arena.isOnline ? this.arena.receiveState(id, packed, performance.now()) : this.opponents.receive(id, packed, performance.now())),
+      onBall: (id, event) => this.arena.receiveBall(id, event),
       onItem: (id, event) => this.onItemEvent(id, event),
       onEnd: (reason) => {
         this.leaveRoom();
@@ -181,9 +200,16 @@ export class Game {
       this.setScreen('lobby');
       history.replaceState(null, '', `?room=${room.code}`);
     }
-    if (!this.online) this.setTrack(room.trackId);
+    if (!this.isOnline) this.setTrack(room.trackId);
     this.menu.showRoom(room, me);
     this.hud.setHost(room.hostId === me.id);
+    if (this.arena.isOnline) {
+      this.arena.updateRoom(room, me);
+      if (room.phase !== 'racing') {
+        this.arena.stop();
+        this.setScreen('lobby');
+      }
+    }
     if (!this.online) return;
     Object.assign(this.online, { room, me });
     this.opponents.refresh(room.players);
@@ -192,6 +218,10 @@ export class Game {
 
   private beginOnline(room: RoomInfo, me: PlayerInfo): void {
     this.setTrack(room.trackId);
+    if (this.arena.active) {
+      this.arena.startOnline(room, me);
+      return this.setScreen('racing');
+    }
     this.online = { room, me, startedAt: performance.now(), finished: false, sendIn: 0, standingsIn: 0, order: [me], items: room.items ? new ItemField(this.path, me.id) : null };
     this.opponents.begin(room.players.filter((p) => p.id !== me.id));
     this.placeCar(new CarSimulation(this.path, gridPlace(me.slot)));
@@ -224,6 +254,7 @@ export class Game {
     this.room?.leave();
     this.room = null;
     if (this.online) this.endOnlineRace();
+    this.arena.stop();
     this.useSlot(0);
     this.setTrack(loadTrackChoice());
     history.replaceState(null, '', location.pathname);
@@ -354,6 +385,17 @@ export class Game {
 
   /** Switches to another map and puts the car on its grid. */
   private setTrack(id: string): void {
+    if (id === ARENA_ID) {
+      if (this.arena.active) return;
+      this.world.group.visible = false;
+      this.rig.hide();
+      this.arena.enter();
+      return this.hud.setArena();
+    }
+    if (this.arena.active) {
+      this.arena.exit();
+      this.rig.show();
+    }
     const world = this.worldFor(id);
     if (world === this.world && world.group.visible) return;
     this.world.group.visible = false;
@@ -368,7 +410,7 @@ export class Game {
   }
 
   private rigFor(slot: number): CarRig {
-    return (this.rigs[slot] ??= new CarRig(this.view.scene, this.path, this.world.theme.night, slot));
+    return (this.rigs[slot] ??= new CarRig(this.view.scene, this.path, this.world.theme.night, PLAYER_COLORS[slot]));
   }
 
   /** Switches to the car in this seat's colour. */
@@ -377,7 +419,7 @@ export class Game {
     if (rig !== this.rig) this.rig.hide();
     this.rig = rig;
     rig.setName(null);
-    rig.show();
+    if (!this.arena.active) rig.show();
   }
 
   private createRace(): TimeTrial {
@@ -391,7 +433,7 @@ export class Game {
 
   private setScreen(screen: Screen): void {
     this.screen = screen;
-    this.hud.show(screen, this.online !== null);
+    this.hud.show(screen, this.isOnline);
     if (screen !== 'racing') return;
     this.audio.start();
     // A focused text box would swallow the driving keys
@@ -404,6 +446,7 @@ export class Game {
   }
 
   private frame(dt: number): void {
+    if (this.arena.active) return this.arena.frame(dt, this.screen, this.arenaDriver());
     const now = performance.now();
     const online = this.online;
     // An online race goes on behind the menus.

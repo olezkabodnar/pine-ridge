@@ -26,6 +26,20 @@ npm run dev
 
 Choose a map on the title screen. Online, the host chooses it in the room. Best laps are saved for each map.
 
+## Car Soccer
+
+Two teams of cars push a huge ball into each other's goal for 3 minutes. After a draw, the next goal wins. Choose it like a map: solo you play against a bot, and online the players split into a blue and an orange team.
+
+| Key | Action |
+|---|---|
+| WASD or arrows | Drive |
+| Space | Jump. Press again in the air to jump higher, or hold a direction to flip |
+| Shift or N | Nitro. In the air it makes the car fly. Refill it on the yellow pads |
+| E or Q | Handbrake |
+| C | Camera follows the ball or the car |
+
+The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each player's game simulates the ball; whoever touched it last has the right version and sends it to the others. The server keeps the clock and the score.
+
 ## Controls
 
 | Key | Action |
@@ -40,7 +54,7 @@ Choose a map on the title screen. Online, the host chooses it in the room. Best 
 
 ## Online races
 
-Choose **Race online with friends**, then create a room and share its link or 4-letter code. The host picks the map and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
+Choose **Play online with friends**, then create a room and share its link or 4-letter code. The host picks the map and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
 
 ### Item boxes
 

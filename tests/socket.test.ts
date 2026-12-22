@@ -29,7 +29,7 @@ it('connects two real sockets, relays a car, and notices a disconnect', async ()
   b.send({ t: 'join', name: 'B', code: room.room.code });
   await expect.poll(() => b.inbox.length).toBe(2);
   a.send({ t: 'start' });
-  const s = [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5];
+  const s = [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0];
   a.send({ t: 'state', s });
   await expect.poll(() => b.inbox.at(-1)).toMatchObject({ t: 'state', s });
 

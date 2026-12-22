@@ -2,6 +2,8 @@ import type { CarState } from '../physics/carPhysics';
 import { ZONES, type Damage } from '../physics/damage';
 import type { RaceEvent, TimeTrial } from '../race/TimeTrial';
 import type { PitStatus } from '../race/Simulation';
+import type { MatchInfo } from '../arena/Match';
+import { ARENA_ID, ARENA_NAME } from '../config/arena';
 import type { TrackPath } from '../tracks/TrackPath';
 import { carConfig } from '../config/car';
 import type { HeldItem } from '../config/items';
@@ -53,18 +55,30 @@ const template = `
     <div class="speed"><span data-id="speed">0</span><small>km/h</small><b data-id="gear">1</b></div>
     <div class="nitro">Nitro <div><i data-id="nitro"></i></div></div>
   </section>
+  <section class="score" aria-label="Score"><b class="blue" data-id="scoreBlue">0</b><span data-id="clock">3:00</span><b class="orange" data-id="scoreOrange">0</b></section>
   <div class="message" data-id="message" role="status"></div>
   <div class="warning" data-id="warning" role="alert"></div>
   <div class="pit" data-id="pit" role="status"></div>
   <div class="count" data-id="count"></div>
   <section class="menu title-menu">
     <h1 data-id="trackName"></h1>
-    <p>Time trial. <span data-id="titleBest"></span></p>
+    <p class="race-only">Time trial. <span data-id="titleBest"></span></p>
+    <p class="arena-only">Drive the ball into the orange goal. Alone, you play against a bot.</p>
     <div data-id="tracks"></div>
     <button data-id="start">Start driving <kbd>Enter</kbd></button>
-    <button data-id="online" class="quiet">Race online with friends</button>
-    <p class="hint">Crashes damage the car. To repair it, slow down in the blue pit box on the right, just after the start line.</p>
-    <ul class="keys">
+    <button data-id="online" class="quiet">Play online with friends</button>
+    <p class="hint race-only">Crashes damage the car. To repair it, slow down in the blue pit box on the right, just after the start line.</p>
+    <p class="hint arena-only">Press <kbd>Space</kbd> again in the air to jump higher, or hold a direction to flip. Use nitro in the air to fly. Drive over the yellow pads for more nitro.</p>
+    <ul class="keys arena-only">
+      <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</li>
+      <li><kbd>Space</kbd> jump</li>
+      <li><kbd>Shift</kbd> nitro</li>
+      <li><kbd>E</kbd> handbrake</li>
+      <li><kbd>C</kbd> camera</li>
+      <li><kbd>R</kbd> restart</li>
+      <li><kbd>Esc</kbd> pause</li>
+    </ul>
+    <ul class="keys race-only">
       <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</li>
       <li><kbd>Space</kbd> handbrake</li>
       <li><kbd>Shift</kbd> nitro (drift to refill)</li>
@@ -114,7 +128,22 @@ export class Hud {
     return this.el.mirror;
   }
 
+  /** Switches to the ball game's display. */
+  setArena(): void {
+    this.root.dataset.game = 'arena';
+    this.el.trackName.textContent = ARENA_NAME;
+    this.picker.select(ARENA_ID);
+  }
+
+  setScore({ score, timeLeft, overtime }: MatchInfo): void {
+    this.el.scoreBlue.textContent = String(score[0]);
+    this.el.scoreOrange.textContent = String(score[1]);
+    const seconds = Math.ceil(timeLeft);
+    this.el.clock.textContent = overtime ? 'Overtime' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  }
+
   setTrack(path: TrackPath): void {
+    this.root.dataset.game = 'race';
     const { id, name, pit } = path.config;
     this.el.trackName.textContent = name;
     this.pitLimit = Math.round(pit.speedLimit * 3.6);
@@ -126,7 +155,7 @@ export class Hud {
     this.root.dataset.screen = screen;
     this.root.dataset.mode = online ? 'online' : 'solo';
     // An online race cannot be stopped, so do not claim it is.
-    this.el.pauseTitle.textContent = online ? 'Race menu' : 'Paused';
+    this.el.pauseTitle.textContent = online ? 'Menu' : 'Paused';
   }
 
   setHost(isHost: boolean): void {
@@ -179,6 +208,12 @@ export class Hud {
     this.el.lap.textContent = this.laps ? `${Math.min(race.lap, this.laps)} / ${this.laps}` : String(race.lap);
     this.el.current.textContent = formatTime(race.lapTime);
     this.el.last.textContent = formatTime(race.lastLap);
+    this.updateDash(speed, gear, rpm, car);
+    this.marker.setAttribute('cx', String(-position.x));
+    this.marker.setAttribute('cy', String(-position.z));
+  }
+
+  updateDash(speed: number, gear: number, rpm: number, car: CarState): void {
     this.el.speed.textContent = String(Math.round(Math.abs(speed) * 3.6));
     this.el.gear.textContent = gear < 0 ? 'R' : String(gear);
     const lit = Math.round(rpm * RPM_LIGHTS);
@@ -186,8 +221,6 @@ export class Hud {
     this.el.nitro.style.transform = `scaleX(${car.nitro})`;
     this.el.nitro.classList.toggle('active', car.nitroActive);
     this.el.nitro.classList.toggle('low', !car.nitroActive && car.nitro < carConfig.nitro.minToStart);
-    this.marker.setAttribute('cx', String(-position.x));
-    this.marker.setAttribute('cy', String(-position.z));
   }
 
   setDamage(damage: Damage): void {

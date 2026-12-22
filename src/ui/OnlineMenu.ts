@@ -1,4 +1,5 @@
 import { cssColor, MAX_NAME_LENGTH } from '../config/players';
+import { ARENA_ID, ARENA_NAME, TEAMS } from '../config/arena';
 import { findTrack } from '../config/track';
 import type { PlayerInfo, RoomInfo } from '../net/protocol';
 import { ordinal, rank } from '../race/standings';
@@ -9,7 +10,7 @@ const NAME_KEY = 'player-name';
 
 const template = `
   <section class="menu online-menu">
-    <h2>Race online</h2>
+    <h2>Play online</h2>
     <form data-id="form" autocomplete="off">
       <label>Your name <input data-id="name" maxlength="${MAX_NAME_LENGTH}" required /></label>
       <label>Room code <input data-id="code" class="code" maxlength="4" placeholder="Leave empty to create a room" /></label>
@@ -32,6 +33,7 @@ const template = `
     <p class="hint" data-id="itemsHint">Yellow gives one item. Blue fills both slots. Red gives a strong item, but may blow up. Use items with <kbd>E</kbd> and <kbd>Q</kbd>.</p>
     <div class="actions">
       <button data-id="startRace">Start race</button>
+      <button data-id="team" class="quiet">Change team</button>
       <button data-id="leaveRoom" class="quiet">Leave room</button>
     </div>
   </section>`;
@@ -42,6 +44,7 @@ export interface OnlineActions {
   setTrack(id: string): void;
   setItems(on: boolean): void;
   startRace(): void;
+  changeTeam(): void;
   leave(): void;
 }
 
@@ -78,6 +81,7 @@ export class OnlineMenu {
       this.el.startRace.blur();
       actions.startRace();
     });
+    this.el.team.addEventListener('click', actions.changeTeam);
     this.items = this.el.items as HTMLInputElement;
     this.items.addEventListener('change', () => actions.setItems(this.items.checked));
     this.picker = new TrackPicker(actions.setTrack);
@@ -104,29 +108,39 @@ export class OnlineMenu {
     const waiting = room.players.filter((p) => !p.racing);
     const place = racers.findIndex((r) => r.player.id === me.id) + 1;
 
-    const length = `${findTrack(room.trackId)?.name ?? 'Unknown map'}, ${room.laps} laps${isHost || !room.items ? '' : ' with item boxes'}`;
+    const ballGame = room.trackId === ARENA_ID;
+    const length = ballGame
+      ? `${ARENA_NAME}, 3 minutes`
+      : `${findTrack(room.trackId)?.name ?? 'Unknown map'}, ${room.laps} laps${isHost || !room.items ? '' : ' with item boxes'}`;
     this.picker.select(room.trackId);
     this.picker.element.hidden = !isHost || room.phase === 'racing';
     this.items.checked = room.items;
-    this.el.itemsLabel.hidden = !isHost || room.phase === 'racing';
-    this.el.itemsHint.hidden = !room.items || room.phase !== 'lobby';
+    this.el.itemsLabel.hidden = ballGame || !isHost || room.phase === 'racing';
+    this.el.itemsHint.hidden = ballGame || !room.items || room.phase !== 'lobby';
 
-    this.el.title.textContent = me.finish !== null ? `You finished ${ordinal(place)}` : `Room ${room.code}`;
+    this.el.team.hidden = !ballGame || room.phase === 'racing';
+    this.el.team.textContent = `Move to the ${TEAMS[me.team ? 0 : 1].name.toLowerCase()} team`;
+
+    // The result stays up until the host picks another map
+    const score = ballGame && room.phase === 'results' ? room.match?.score : undefined;
+    const result = score && (score[0] === score[1] ? `Draw ${score[0]}-${score[1]}` : `${TEAMS[score[0] > score[1] ? 0 : 1].name} wins ${Math.max(...score)}-${Math.min(...score)}`);
+    this.el.title.textContent = result ?? (ballGame ? `Room ${room.code}` : me.finish !== null ? `You finished ${ordinal(place)}` : `Room ${room.code}`);
     this.el.status.textContent =
       room.phase === 'racing'
-        ? me.racing ? 'Waiting for the others to finish.' : 'A race is on. You are in the next one.'
+        ? me.racing ? 'Waiting for the others to finish.' : `A ${ballGame ? 'match' : 'race'} is on. You are in the next one.`
         : isHost ? `${length}. Start when everyone is in.` : `${length}. Waiting for ${host} to start.`;
 
     const showTimes = room.phase !== 'lobby';
     this.el.players.replaceChildren(
-      ...[...racers.map((r) => r.player), ...waiting].map((p) => {
+      ...(ballGame ? [...room.players].sort((a, b) => a.team - b.team || b.goals - a.goals) : [...racers.map((r) => r.player), ...waiting]).map((p) => {
         const row = document.createElement('li');
         const swatch = document.createElement('i');
-        swatch.style.background = cssColor(p.slot);
+        swatch.style.background = ballGame ? TEAMS[p.team].css : cssColor(p.slot);
         const name = document.createElement('span');
         name.textContent = p.name + (p.id === me.id ? ' (you)' : '');
         const detail = document.createElement('b');
-        if (showTimes && p.racing) {
+        if (ballGame && showTimes && p.racing) detail.textContent = `${p.goals} ${p.goals === 1 ? 'goal' : 'goals'}`;
+        else if (!ballGame && showTimes && p.racing) {
           detail.textContent = p.finish !== null ? formatTime(p.finish) : room.phase === 'racing' ? 'Racing' : 'Did not finish';
         } else if (p.id === room.hostId) detail.textContent = 'Host';
         row.append(swatch, name, detail);
@@ -136,7 +150,7 @@ export class OnlineMenu {
 
     this.link.value = `${location.origin}${location.pathname}?room=${room.code}`;
     this.el.startRace.hidden = !isHost || room.phase === 'racing';
-    this.el.startRace.textContent = room.phase === 'results' ? 'Race again' : 'Start race';
+    this.el.startRace.textContent = ballGame ? (room.phase === 'results' ? 'Play again' : 'Start match') : room.phase === 'results' ? 'Race again' : 'Start race';
   }
 
   private async copyLink(): Promise<void> {

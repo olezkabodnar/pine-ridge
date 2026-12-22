@@ -1,7 +1,9 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS } from '../src/config/players';
+import { Match } from '../src/arena/Match';
+import { ARENA_ID, type Team } from '../src/config/arena';
 import { findTrack, TRACKS } from '../src/config/track';
-import { isItemEvent, isPackedSnapshot, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
+import { isBallEvent, isItemEvent, isPackedSnapshot, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
 
 /** Letters that are easy to read out: no I, L or O. */
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -10,6 +12,8 @@ const MAX_ROOMS = 500;
 /** After the first car finishes, the rest have this long. */
 export const FINISH_WINDOW_MS = 60_000;
 
+const MATCH_TICK_MS = 100;
+
 export interface Client {
   send(message: ServerMessage): void;
 }
@@ -17,6 +21,8 @@ export interface Client {
 interface Room extends RoomInfo {
   clients: Map<string, Client>;
   timer?: ReturnType<typeof setTimeout>;
+  /** Set while a ball game is on. */
+  play?: { match: Match; ticker: ReturnType<typeof setInterval> };
 }
 
 function cleanName(value: unknown): string {
@@ -47,15 +53,22 @@ export class Rooms {
       this.sendToOthers(room, player, { t: 'state', id: player.id, s: m.s });
     } else if (m.t === 'item' && room.items && room.phase === 'racing' && player.racing && isItemEvent(m.e)) {
       this.sendToOthers(room, player, { t: 'item', id: player.id, e: m.e });
-    } else if (m.t === 'track' && isHost && room.phase !== 'racing' && findTrack(m.id)) {
+    } else if (m.t === 'track' && isHost && room.phase !== 'racing' && (m.id === ARENA_ID || findTrack(m.id))) {
       room.trackId = m.id as string;
+      this.broadcastRoom(room);
+    } else if (m.t === 'ball' && room.play && player.racing && isBallEvent(m.e)) {
+      this.sendToOthers(room, player, { t: 'ball', id: player.id, e: m.e });
+    } else if (m.t === 'goal' && room.play && player.racing && (m.team === 0 || m.team === 1)) {
+      this.goal(room, m.round, m.team, m.by);
+    } else if (m.t === 'team' && room.phase !== 'racing') {
+      player.team = player.team ? 0 : 1;
       this.broadcastRoom(room);
     } else if (m.t === 'items' && isHost && room.phase !== 'racing' && typeof m.on === 'boolean') {
       room.items = m.on;
       this.broadcastRoom(room);
     } else if (m.t === 'start' && isHost && room.phase !== 'racing') this.start(room);
     else if (m.t === 'end' && isHost && room.phase === 'racing') this.endRace(room, 'lobby');
-    else if (m.t === 'finish' && room.phase === 'racing' && player.racing && player.finish === null) {
+    else if (m.t === 'finish' && !room.play && room.phase === 'racing' && player.racing && player.finish === null) {
       if (typeof m.time !== 'number' || !(m.time > 0 && m.time < 7200)) return;
       player.finish = m.time;
       room.timer ??= setTimeout(() => this.endRace(room, 'results'), FINISH_WINDOW_MS);
@@ -71,7 +84,7 @@ export class Rooms {
     room.clients.delete(player.id);
     room.players = room.players.filter((p) => p !== player);
     if (room.players.length === 0) {
-      clearTimeout(room.timer);
+      this.stopTimers(room);
       this.rooms.delete(room.code);
       return;
     }
@@ -84,7 +97,7 @@ export class Rooms {
     let room: Room | undefined;
     if (code === undefined) {
       if (this.rooms.size >= MAX_ROOMS) return client.send({ t: 'error', message: 'The server is full. Try again later.' });
-      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, items: true, players: [], clients: new Map() };
+      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, match: null, items: true, players: [], clients: new Map() };
       this.rooms.set(room.code, room);
     } else {
       room = this.rooms.get(String(code).trim().toUpperCase());
@@ -94,7 +107,9 @@ export class Rooms {
     const taken = new Set(room.players.map((p) => p.slot));
     let slot = 0;
     while (taken.has(slot)) slot++;
-    const player: PlayerInfo = { id: randomUUID(), name: cleanName(name), slot, racing: false, finish: null };
+    const blue = room.players.filter((p) => p.team === 0).length;
+    const team: Team = blue > room.players.length - blue ? 1 : 0;
+    const player: PlayerInfo = { id: randomUUID(), name: cleanName(name), slot, racing: false, finish: null, team, goals: 0 };
     room.hostId ||= player.id;
     room.players.push(player);
     room.clients.set(player.id, client);
@@ -105,9 +120,43 @@ export class Rooms {
 
   private start(room: Room): void {
     room.phase = 'racing';
-    for (const p of room.players) Object.assign(p, { racing: true, finish: null });
+    for (const p of room.players) Object.assign(p, { racing: true, finish: null, goals: 0 });
+    room.match = null;
+    if (room.trackId === ARENA_ID) this.startMatch(room);
     this.broadcastRoom(room);
     this.broadcast(room, { t: 'start' });
+  }
+
+  private startMatch(room: Room): void {
+    // Nobody should have to play alone against an empty goal
+    if (room.players.length > 1 && new Set(room.players.map((p) => p.team)).size === 1) {
+      room.players.forEach((p, i) => (p.team = (i % 2) as Team));
+    }
+    const match = new Match();
+    room.match = match.info;
+    let last = Date.now();
+    const ticker = setInterval(() => {
+      const now = Date.now();
+      const changed = match.step((now - last) / 1000);
+      last = now;
+      if (match.finished) this.endRace(room, 'results');
+      else if (changed) this.broadcastRoom(room);
+    }, MATCH_TICK_MS);
+    room.play = { match, ticker };
+  }
+
+  /** The first report of a goal counts. */
+  private goal(room: Room, round: unknown, team: Team, by: unknown): void {
+    const scorer = room.players.find((p) => p.id === by && p.team === team);
+    if (typeof round !== 'number' || !room.play?.match.goal(round, team, scorer?.id ?? null)) return;
+    if (scorer) scorer.goals++;
+    this.broadcastRoom(room);
+  }
+
+  private stopTimers(room: Room): void {
+    clearTimeout(room.timer);
+    clearInterval(room.play?.ticker);
+    room.timer = room.play = undefined;
   }
 
   private endIfDone(room: Room): boolean {
@@ -117,14 +166,13 @@ export class Rooms {
   }
 
   private endRace(room: Room, phase: 'lobby' | 'results'): void {
-    clearTimeout(room.timer);
-    room.timer = undefined;
+    this.stopTimers(room);
     room.phase = phase;
     if (phase === 'lobby') for (const p of room.players) Object.assign(p, { racing: false, finish: null });
     this.broadcastRoom(room);
   }
 
-  private broadcastRoom({ clients: _clients, timer: _timer, ...info }: Room): void {
+  private broadcastRoom({ clients: _clients, timer: _timer, play: _play, ...info }: Room): void {
     const room = this.rooms.get(info.code);
     if (room) this.broadcast(room, { t: 'room', room: info });
   }

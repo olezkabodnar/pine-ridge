@@ -33,12 +33,17 @@ export interface CarState {
   emp: number;
   /** Seconds left of passing through cars and items. */
   ghost: number;
+  /** Height above the ground and vertical speed. Cars only leave the ground in the arena. */
+  y: number;
+  vy: number;
+  /** Seconds left of a flip. */
+  flip: number;
 }
 
 export const noControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false });
 
 export function createCarState(x: number, z: number, heading: number, cfg: CarConfig): CarState {
-  return { x, z, heading, vx: 0, vz: 0, yawRate: 0, steer: 0, grip: cfg.grip, nitro: 1, nitroActive: false, stun: 0, shield: 0, emp: 0, ghost: 0 };
+  return { x, z, heading, vx: 0, vz: 0, yawRate: 0, steer: 0, grip: cfg.grip, nitro: 1, nitroActive: false, stun: 0, shield: 0, emp: 0, ghost: 0, y: 0, vy: 0, flip: 0 };
 }
 
 /** Velocity split into the car's own forward and right directions. */

@@ -1,11 +1,12 @@
 import type { ItemEvent } from '../items/ItemField';
-import { SOCKET_PATH, type ClientMessage, type PlayerInfo, type RoomInfo, type ServerMessage } from './protocol';
+import { SOCKET_PATH, type BallEvent, type ClientMessage, type PlayerInfo, type RoomInfo, type ServerMessage } from './protocol';
 
 export interface RoomEvents {
   onRoom(room: RoomInfo, me: PlayerInfo): void;
   onStart(room: RoomInfo, me: PlayerInfo): void;
   onState(id: string, packed: number[]): void;
   onItem(id: string, event: ItemEvent): void;
+  onBall(id: string, event: BallEvent): void;
   /** The room is gone: it could not be joined, or the connection dropped. */
   onEnd(reason: string): void;
 }
@@ -46,6 +47,7 @@ export class RoomClient {
     else if (m.t === 'error') this.end(m.message);
     else if (m.t === 'state') this.events.onState(m.id, m.s);
     else if (m.t === 'item') this.events.onItem(m.id, m.e);
+    else if (m.t === 'ball') this.events.onBall(m.id, m.e);
     else {
       if (m.t === 'room') this.room = m.room;
       const me = this.room?.players.find((p) => p.id === this.myId);

@@ -1,6 +1,6 @@
 import { Box3, Group, Mesh, Vector3, type Object3D, type Scene } from 'three';
 import type { CarState } from '../physics/carPhysics';
-import type { TrackPath } from '../tracks/TrackPath';
+import type { Ground } from './CarView';
 
 const GRAVITY = 14;
 const MAX_PIECES = 12;
@@ -11,7 +11,7 @@ interface Piece { object: Group; velocity: Vector3; spin: Vector3; radius: numbe
 export class Debris {
   readonly pieces: Piece[] = [];
 
-  constructor(private readonly scene: Scene, public path: TrackPath) {}
+  constructor(private readonly scene: Scene, public path: Ground) {}
 
   clear(): void {
     while (this.pieces.length) this.removeOldest();

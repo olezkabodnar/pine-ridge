@@ -60,6 +60,7 @@ export class RemoteCar {
       x: car.x + middle.x * age + this.error.x * fade,
       z: car.z + middle.z * age + this.error.z * fade,
       heading: car.heading + turn + this.error.heading * fade,
+      y: Math.max(0, car.y + (car.y > 0 || car.vy > 0 ? car.vy * age - 12 * age * age : 0)),
       vx: end.x,
       vz: end.z,
     };

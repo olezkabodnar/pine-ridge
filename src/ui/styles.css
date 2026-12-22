@@ -113,6 +113,10 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .title-menu, .online-menu, .lobby-menu { left: 6vw; bottom: 9vh; width: 460px; max-width: 88vw; border-left: 10px solid var(--orange); }
 .lobby-menu { bottom: 16px; padding-block: 24px; }
 .menu { max-height: calc(100vh - 32px); overflow-y: auto; }
+.title-menu { bottom: 4vh; padding-block: 24px; max-height: calc(96vh - 12px); }
+.title-menu h1 { font-size: 54px; }
+.title-menu button { margin-top: 16px; padding-block: 12px; }
+.title-menu .keys { margin-top: 12px; gap: 6px 14px; font-size: 15px; }
 /* Always reachable, however long the player list is */
 .lobby-menu .actions { position: sticky; bottom: -24px; margin: 14px -4px -24px; padding: 2px 4px 24px; background: var(--cream); }
 .lobby-menu .actions button { margin-top: 10px; }
@@ -129,10 +133,22 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .menu .tracks button[data-theme='snow'] { background: #2e5f86; }
 .menu .tracks button:hover { filter: brightness(1.15); }
 .menu .tracks button[aria-pressed='true'] { border-color: var(--orange); box-shadow: inset 0 0 0 2px var(--cream); }
+.menu .tracks button[data-theme='arena'] { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 14px; background: #2f6b46; }
+.menu .tracks button[data-theme='arena'] svg { width: 74px; height: 44px; margin: 0; }
+.menu .tracks button[data-theme='arena'] small { display: block; }
+.tracks button[data-theme='arena'] :is(path, circle) { fill: none; stroke: var(--cream); stroke-width: 2.4; }
 .tracks svg { width: 100%; height: 66px; margin-bottom: 8px; }
 .tracks path { fill: none; stroke: var(--cream); stroke-width: 16; stroke-linejoin: round; }
 .lobby-menu .tracks svg { height: 44px; margin-bottom: 5px; }
 .lobby-menu .tracks small { display: none; }
+.lobby-menu .tracks { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.lobby-menu .tracks button { padding: 7px; font-size: 14px; }
+.menu.lobby-menu .tracks button[data-theme='arena'] { grid-column: auto; flex-direction: column; align-items: flex-start; gap: 0; }
+.menu.lobby-menu .tracks button[data-theme='arena'] svg { width: 100%; margin-bottom: 5px; }
+.menu.lobby-menu .tracks button[data-theme='arena'] small { display: none; }
+.lobby-menu .actions { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.lobby-menu .actions .quiet { flex: 1; width: auto; padding: 12px; font-size: 17px; justify-content: center; }
+.title-menu .tracks svg { height: 52px; }
 .tracks small { margin-top: 3px; font-size: 14px; font-weight: 400; }
 .menu p { margin-top: 10px; font-size: 18px; }
 .menu button {
@@ -175,6 +191,15 @@ kbd { display: inline-block; padding: 1px 7px; margin-right: 3px; font: inherit;
 /* Hidden but still laid out, because its size is measured. */
 :is([data-screen='title'], [data-screen='online'], [data-screen='lobby']) .mirror { visibility: hidden; }
 [hidden] { display: none !important; }
+
+.score { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); display: flex; font-weight: 700; font-variant-numeric: tabular-nums; border-radius: 6px; overflow: hidden; }
+.score b { min-width: 72px; padding: 4px 14px; font-size: 46px; line-height: 1.15; text-align: center; color: #fff; }
+.score .blue { background: #1f5cb0; }
+.score .orange { background: #b84c10; }
+.score span { min-width: 128px; padding: 4px 16px; font-size: 32px; line-height: 53px; text-align: center; background: var(--cream); }
+[data-game='arena'] :is(.times, .standings, .map, .damage, .items, .pit, .warning, .mirror, .race-only),
+#hud:not([data-game='arena']) :is(.score, .arena-only) { display: none; }
+:is([data-screen='title'], [data-screen='online'], [data-screen='lobby']) .score { display: none; }
 [data-screen='title'] .title-menu, [data-screen='online'] .online-menu, [data-screen='lobby'] .lobby-menu, [data-screen='paused'] .pause-menu { display: block; }
 [data-screen='paused'] .count { display: none; }
 

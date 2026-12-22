@@ -51,7 +51,7 @@ export class View {
     window.addEventListener('resize', () => this.resize());
   }
 
-  setTheme(theme: Theme): void {
+  setTheme(theme: Pick<Theme, 'sky' | 'fog' | 'sun' | 'ambient' | 'night'>): void {
     const { sky, fog, sun, ambient } = theme;
     this.fog.color.set(sky.horizon);
     this.fog.near = fog.near;

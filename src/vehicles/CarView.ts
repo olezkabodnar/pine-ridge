@@ -1,7 +1,6 @@
 import type { Scene } from 'three';
 import { angleDelta, clamp, damp, lerp } from '../core/math';
 import { localVelocity, type CarState, type Controls } from '../physics/carPhysics';
-import type { TrackPath } from '../tracks/TrackPath';
 import { createCarModel, WHEEL_RADIUS, type CarModel } from './carModel';
 import type { Damage } from '../physics/damage';
 import { Debris } from './Debris';
@@ -14,6 +13,13 @@ export interface CarPose {
   heading: number;
 }
 
+/** What a car drives on: a track, or the flat pitch. */
+export interface Ground {
+  project(x: number, z: number, near?: number): { height: number; grade: number; tx: number; tz: number };
+}
+
+const FLIP_TIME = 0.5;
+
 /** Draws one simulated car, with smoothing between simulation steps. */
 export class CarView {
   readonly model: CarModel;
@@ -25,8 +31,10 @@ export class CarView {
   private lastForward = 0;
   /** Extra turn while spinning out of control. */
   private spin = 0;
+  /** How far through a flip the car is, from 0 to 1. */
+  private flip = 0;
 
-  constructor(scene: Scene, private path: TrackPath, color?: number) {
+  constructor(scene: Scene, private path: Ground, color?: number) {
     this.model = createCarModel(color);
     this.dent = createDents(this.model.body);
     this.model.root.rotation.order = 'YXZ';
@@ -34,7 +42,7 @@ export class CarView {
     this.debris = new Debris(scene, path);
   }
 
-  setPath(path: TrackPath): void {
+  setPath(path: Ground): void {
     this.path = path;
     this.debris.path = path;
   }
@@ -60,7 +68,8 @@ export class CarView {
     p.z = lerp(previous.z, current.z, blend);
     p.heading = previous.heading + angleDelta(previous.heading, current.heading) * blend;
     const ground = this.path.project(p.x, p.z, trackIndex);
-    p.y = ground.height;
+    const lift = lerp(previous.y, current.y, blend);
+    p.y = ground.height + lift;
 
     // Follow the slope of the road
     const sin = Math.sin(p.heading);
@@ -79,6 +88,13 @@ export class CarView {
       // Once the spin is over, stop as soon as the car faces forward again
       if (current.stun <= 0 && Math.floor(this.spin / (Math.PI * 2)) > turns) this.spin = 0;
       root.rotation.y += this.spin;
+    }
+
+    if (lift > 0.05) root.rotation.x -= clamp(current.vy * 0.022, -0.3, 0.45);
+    if (current.flip > 0 || this.flip > 0) {
+      this.flip += dt / FLIP_TIME;
+      if (this.flip < 1) root.rotation.x += this.flip * Math.PI * 2;
+      else if (current.flip === 0) this.flip = 0;
     }
 
     // Lean on the suspension

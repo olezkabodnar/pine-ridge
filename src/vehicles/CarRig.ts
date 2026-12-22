@@ -3,12 +3,11 @@ import {
   type Scene, type Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { cssColor, PLAYER_COLORS } from '../config/players';
+import { toCss } from '../config/players';
 import { clamp } from '../core/math';
 import { localVelocity, type CarState, type Controls } from '../physics/carPhysics';
 import { noDamage, type Damage } from '../physics/damage';
-import type { TrackPath } from '../tracks/TrackPath';
-import { CarView, type CarPose } from './CarView';
+import { CarView, type CarPose, type Ground } from './CarView';
 import { EngineSmoke } from './EngineSmoke';
 import { createNameTag } from './nameTag';
 import { TyreEffects } from './TyreEffects';
@@ -38,8 +37,8 @@ export class CarRig {
   private ghost = false;
   private damage = noDamage();
 
-  constructor(scene: Scene, path: TrackPath, night: boolean, private readonly slot: number) {
-    this.view = new CarView(scene, path, PLAYER_COLORS[slot]);
+  constructor(scene: Scene, path: Ground, night: boolean, private readonly color: number) {
+    this.view = new CarView(scene, path, color);
     this.tyres = new TyreEffects(scene);
     this.smoke = new EngineSmoke(scene);
     this.root.traverse((o) => o instanceof Mesh && o.material instanceof MeshStandardMaterial && this.paintwork.add(o.material));
@@ -57,7 +56,7 @@ export class CarRig {
   }
 
   /** Moves the car to another map. */
-  setTrack(path: TrackPath, night: boolean): void {
+  setTrack(path: Ground, night: boolean): void {
     this.view.setPath(path);
     this.beams.visible = night;
     this.clear();
@@ -65,7 +64,7 @@ export class CarRig {
 
   setName(name: string | null): void {
     this.tag.sprite.visible = name !== null;
-    if (name !== null) this.tag.setName(name, cssColor(this.slot));
+    if (name !== null) this.tag.setName(name, toCss(this.color));
   }
 
   show(): void {
@@ -110,7 +109,7 @@ export class CarRig {
     this.sparks.visible = current.emp > 0;
     if (current.emp > 0) moveSparks(this.sparks);
     const { forward, right } = localVelocity(current);
-    const sliding = Math.hypot(forward, right) < 4 || frame.offRoad ? 0 : clamp((Math.abs(right) - 3.4) / 5, 0, 1);
+    const sliding = Math.hypot(forward, right) < 4 || frame.offRoad || current.y > 0.05 ? 0 : clamp((Math.abs(right) - 3.4) / 5, 0, 1);
     this.tyres.update(this.pose, sliding, eye, dt);
     this.smoke.update(this.pose, current, damage.front, eye, dt);
     return sliding;

@@ -61,3 +61,12 @@ export const THEMES: Record<ThemeName, Theme> = {
     land: { low: 0xe4eaf6, high: 0xf0f3fa, rock: 0x7c84a0, peak: 0xffffff, peakLine: [70, 100], hills: 1.2, mountains: 1.5 },
   },
 };
+
+/** The stadium of the ball game: dusk, but well lit. */
+export const STADIUM_THEME: Pick<Theme, 'sky' | 'fog' | 'sun' | 'ambient' | 'night'> = {
+  sky: { top: 0x101a44, middle: 0x3b4f94, horizon: 0xe58f6e, sun: 0xffb27a, stars: 0.7, aurora: 0 },
+  fog: { near: 200, far: 900 },
+  sun: { color: 0xfff0d8, intensity: 2.6, direction: [-0.35, 0.85, 0.3] },
+  ambient: { sky: 0xc6d4ff, ground: 0x5d7a55, intensity: 1.7 },
+  night: false,
+};
