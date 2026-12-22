@@ -1,0 +1,13 @@
+# Render reads this file to set up the server: New > Blueprint, then pick this repo.
+services:
+  - type: web
+    name: pine-ridge
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

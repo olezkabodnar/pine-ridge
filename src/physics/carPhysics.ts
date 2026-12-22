@@ -1,0 +1,111 @@
+import type { CarConfig } from '../config/car';
+import { approach, clamp, damp } from '../core/math';
+
+/** What a driver asks the car to do. Keyboard and, later, network players both produce this. */
+export interface Controls {
+  throttle: number;
+  brake: number;
+  /** -1 is full left, 1 is full right. */
+  steer: number;
+  handbrake: boolean;
+  nitro: boolean;
+}
+
+/** Everything needed to simulate a car: plain data, so it can be copied or sent over a network. */
+export interface CarState {
+  x: number;
+  z: number;
+  /** 0 faces +Z. Increases when turning left. */
+  heading: number;
+  vx: number;
+  vz: number;
+  yawRate: number;
+  steer: number;
+  grip: number;
+  /** Nitro left in the tank, from 0 to 1. */
+  nitro: number;
+  nitroActive: boolean;
+  /** Seconds left of spinning out of control. */
+  stun: number;
+  /** Seconds of shield left. */
+  shield: number;
+}
+
+export const noControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false });
+
+export function createCarState(x: number, z: number, heading: number, cfg: CarConfig): CarState {
+  return { x, z, heading, vx: 0, vz: 0, yawRate: 0, steer: 0, grip: cfg.grip, nitro: 1, nitroActive: false, stun: 0, shield: 0 };
+}
+
+/** Velocity split into the car's own forward and right directions. */
+export function localVelocity(s: CarState): { forward: number; right: number } {
+  const sin = Math.sin(s.heading);
+  const cos = Math.cos(s.heading);
+  return { forward: s.vx * sin + s.vz * cos, right: -s.vx * cos + s.vz * sin };
+}
+
+function updateNitro(s: CarState, c: Controls, cfg: CarConfig, offRoad: boolean, dt: number): void {
+  const { forward, right } = localVelocity(s);
+  const enough = s.nitroActive ? s.nitro > 0 : s.nitro >= cfg.nitro.minToStart;
+  s.nitroActive = c.nitro && c.throttle > 0 && forward > -0.5 && enough;
+  if (s.nitroActive) {
+    s.nitro = Math.max(0, s.nitro - dt / cfg.nitro.duration);
+  } else if (!c.nitro) {
+    const drifting = !offRoad && Math.abs(right) > cfg.nitro.driftSpeed;
+    s.nitro = Math.min(1, s.nitro + dt / (drifting ? cfg.nitro.driftRefillTime : cfg.nitro.refillTime));
+  }
+}
+
+/** Advances the car by one fixed step. */
+export function stepCar(s: CarState, c: Controls, cfg: CarConfig, offRoad: boolean, dt: number): void {
+  s.shield = Math.max(0, s.shield - dt);
+  const stunned = s.stun > 0;
+  s.stun = Math.max(0, s.stun - dt);
+  if (stunned) c = noControls();
+
+  // Steering
+  const returning = c.steer === 0 || c.steer * s.steer < 0;
+  s.steer = approach(s.steer, clamp(c.steer, -1, 1), (returning ? cfg.steerReturnRate : cfg.steerRate) * dt);
+
+  const speedNow = localVelocity(s).forward;
+  const absSpeed = Math.abs(speedNow);
+  const geometricYaw = (absSpeed * Math.tan(cfg.maxSteerAngle)) / cfg.wheelBase;
+  const gripYaw = cfg.maxLateralAccel / Math.max(absSpeed, 1);
+  let targetYaw = -s.steer * Math.min(geometricYaw, gripYaw) * Math.sign(speedNow);
+  if (c.handbrake) targetYaw *= cfg.handbrakeYawBoost;
+  if (offRoad) targetYaw *= 0.8;
+  s.yawRate += (targetYaw - s.yawRate) * damp(cfg.yawResponse, dt);
+  s.heading += s.yawRate * dt;
+
+  // Forward force. Above top speed, for example after nitro, the car slows back down to it.
+  updateNitro(s, c, cfg, offRoad, dt);
+  const topSpeed = cfg.topSpeed + (s.nitroActive ? cfg.nitro.extraTopSpeed : 0);
+  const engine = cfg.engineAccel + (s.nitroActive ? cfg.nitro.extraAccel : 0);
+  let { forward, right } = localVelocity(s);
+  if (c.throttle > 0) {
+    const power = forward < 0 ? cfg.brakeDecel : engine * (1 - (forward / topSpeed) ** 2);
+    forward += c.throttle * power * dt;
+  }
+  if (c.brake > 0) {
+    if (forward > 0) forward = approach(forward, 0, c.brake * cfg.brakeDecel * dt);
+    else if (c.throttle === 0) forward = Math.max(-cfg.reverseSpeed, forward - c.brake * cfg.reverseAccel * dt);
+  }
+  if (c.handbrake) forward = approach(forward, 0, cfg.handbrakeDecel * dt);
+  if (c.throttle === 0 && c.brake === 0) forward = approach(forward, 0, cfg.rollingDrag * dt);
+  if (stunned) forward = approach(forward, 0, cfg.stunDecel * dt);
+  if (offRoad) forward *= Math.exp(-cfg.offRoadDrag * dt);
+
+  // Sideways grip
+  const targetGrip = (c.handbrake ? cfg.handbrakeGrip : cfg.grip) * (offRoad ? cfg.offRoadGripFactor : 1) * (stunned ? cfg.stunGripFactor : 1);
+  s.grip = approach(s.grip, targetGrip, (targetGrip < s.grip ? cfg.gripLossRate : cfg.gripRecoveryRate) * dt);
+  const slip = Math.atan2(Math.abs(right), Math.abs(forward));
+  const slideLimit = Math.max(0, slip - cfg.maxSlipAngle) * 25;
+  right *= Math.exp(-(s.grip + slideLimit) * dt);
+
+  const sin = Math.sin(s.heading);
+  const cos = Math.cos(s.heading);
+  s.vx = forward * sin - right * cos;
+  s.vz = forward * cos + right * sin;
+  s.x += s.vx * dt;
+  s.z += s.vz * dt;
+}

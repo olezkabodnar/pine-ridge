@@ -1,0 +1,112 @@
+import { Color, Mesh, MeshStandardMaterial } from 'three';
+import { MeshBuilder } from '../core/geometry';
+import { createRandom, lerp, smoothstep } from '../core/math';
+import type { TrackPath } from './TrackPath';
+
+const CELL = 11;
+const MARGIN = 420;
+
+export interface Terrain {
+  mesh: Mesh;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  heightAt(x: number, z: number): number;
+  distanceToTrack(x: number, z: number): number;
+}
+
+function hills(x: number, z: number): number {
+  return (
+    Math.sin(x * 0.013 + 1.3) * Math.cos(z * 0.011) * 7 +
+    Math.sin(x * 0.031 - z * 0.023) * 3.5 +
+    Math.cos(x * 0.052 + z * 0.047 + 2) * 1.6
+  );
+}
+
+function ridges(x: number, z: number): number {
+  const a = 1 - Math.abs(Math.sin(x * 0.0085 + z * 0.004 + 0.6));
+  const b = 1 - Math.abs(Math.sin(z * 0.0105 - x * 0.005 + 1.9));
+  return a * 75 + b * 60 + Math.abs(Math.sin(x * 0.04) * Math.cos(z * 0.037)) * 16;
+}
+
+export function createTerrain(path: TrackPath): Terrain {
+  const coarse = path.samples.filter((_, i) => i % 3 === 0);
+
+  /** Distance to the track, and the height of the track nearby. */
+  const nearTrack = (x: number, z: number) => {
+    let nearest = Infinity;
+    let sum = 0;
+    let weights = 0;
+    for (const s of coarse) {
+      const d2 = (s.x - x) ** 2 + (s.z - z) ** 2;
+      const w = 1 / (d2 + 4) ** 2;
+      nearest = Math.min(nearest, d2);
+      sum += s.y * w;
+      weights += w;
+    }
+    return { distance: Math.sqrt(nearest), height: sum / weights };
+  };
+
+  const sampleHeight = (x: number, z: number) => {
+    const t = nearTrack(x, z);
+    const wild = t.height + 5 + hills(x, z) + ridges(x, z) * smoothstep(110, 420, t.distance);
+    return lerp(t.height - 1.3, wild, smoothstep(26, 95, t.distance));
+  };
+
+  const xs = path.samples.map((s) => s.x);
+  const zs = path.samples.map((s) => s.z);
+  const bounds = {
+    minX: Math.min(...xs) - MARGIN, maxX: Math.max(...xs) + MARGIN,
+    minZ: Math.min(...zs) - MARGIN, maxZ: Math.max(...zs) + MARGIN,
+  };
+  const cols = Math.ceil((bounds.maxX - bounds.minX) / CELL);
+  const rows = Math.ceil((bounds.maxZ - bounds.minZ) / CELL);
+  const heights = new Float32Array((cols + 1) * (rows + 1));
+  for (let r = 0; r <= rows; r++) {
+    for (let c = 0; c <= cols; c++) {
+      heights[r * (cols + 1) + c] = sampleHeight(bounds.minX + c * CELL, bounds.minZ + r * CELL);
+    }
+  }
+
+  const random = createRandom(21);
+  const palette = { grass: new Color(0x7a9443), dry: new Color(0xa39a52), rock: new Color(0x8d8478), snow: new Color(0xe9e7e2) };
+  const mesh = new MeshBuilder();
+  const corner = (c: number, r: number) => [bounds.minX + c * CELL, heights[r * (cols + 1) + c], bounds.minZ + r * CELL];
+  const shade = (a: number[], b: number[], c: number[]) => {
+    const y = (a[1] + b[1] + c[1]) / 3;
+    const steep = (Math.max(a[1], b[1], c[1]) - Math.min(a[1], b[1], c[1])) / CELL;
+    const color = palette.grass.clone().lerp(palette.dry, smoothstep(5, 32, y) * 0.8);
+    color.lerp(palette.rock, smoothstep(0.55, 1, steep + smoothstep(45, 100, y) * 0.5));
+    color.lerp(palette.snow, smoothstep(98, 116, y));
+    return color.multiplyScalar(0.93 + random() * 0.14);
+  };
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const p00 = corner(c, r);
+      const p10 = corner(c + 1, r);
+      const p01 = corner(c, r + 1);
+      const p11 = corner(c + 1, r + 1);
+      mesh.triangle(p00, p01, p10, shade(p00, p01, p10));
+      mesh.triangle(p10, p01, p11, shade(p10, p01, p11));
+    }
+  }
+  const ground = new Mesh(mesh.build(), new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
+  ground.receiveShadow = true;
+
+  return {
+    mesh: ground,
+    bounds,
+    distanceToTrack: (x, z) => nearTrack(x, z).distance,
+    /** Height of the drawn surface, matching its triangles. */
+    heightAt(x, z) {
+      const fx = (x - bounds.minX) / CELL;
+      const fz = (z - bounds.minZ) / CELL;
+      const c = Math.min(cols - 1, Math.max(0, Math.floor(fx)));
+      const r = Math.min(rows - 1, Math.max(0, Math.floor(fz)));
+      const u = fx - c;
+      const v = fz - r;
+      const h = (dc: number, dr: number) => heights[(r + dr) * (cols + 1) + c + dc];
+      return u + v <= 1
+        ? h(0, 0) + (h(1, 0) - h(0, 0)) * u + (h(0, 1) - h(0, 0)) * v
+        : h(1, 1) + (h(0, 1) - h(1, 1)) * (1 - u) + (h(1, 0) - h(1, 1)) * (1 - v);
+    },
+  };
+}

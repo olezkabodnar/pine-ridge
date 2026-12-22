@@ -1,0 +1,102 @@
+# Pine Ridge
+
+A low-poly arcade racer for desktop browsers, with a solo time trial and online races for up to 8 players. Built with [three.js](https://threejs.org/) and TypeScript.
+
+## Run it
+
+```
+npm install
+npm run dev
+```
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Starts the game and the online rooms, with live reload |
+| `npm test` | Runs the unit tests |
+| `npm run build` | Checks types, then builds the game to `dist/` and the server to `dist-server/` |
+| `npm start` | Runs the built game and online rooms on port 3000, or `PORT` if set |
+
+## Controls
+
+| Key | Action |
+|---|---|
+| WASD or arrows | Drive |
+| Space | Handbrake |
+| Shift or N | Nitro. Refills slowly, or quickly while drifting |
+| E, Q | Use the item in that slot (online races) |
+| R | Restart (time trial) |
+| Esc or P | Pause |
+| M | Sound on or off |
+
+## Online races
+
+Choose **Race online with friends**, then create a room and share its link or 4-letter code. The host starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
+
+### Item boxes
+
+The host can turn these off before a race. A car can hold two items.
+
+| Item | Effect |
+|---|---|
+| Nitro | Fills the nitro tank |
+| Shield | For 8 seconds, blocks one hit and all damage from the rails |
+| Oil slick | Dropped behind you. Cars that touch it spin |
+| Rocket | Chases the car one place ahead, spins it and damages the rear |
+
+Cars further back get rockets and nitro more often. The leader never gets a rocket.
+
+### Hosting
+
+Friends must be able to reach your server. Any host that runs Node 20 or later and supports WebSockets will do:
+
+- Build: `npm install --include=dev && npm run build`
+- Start: `npm start`
+
+Run a single instance: rooms are kept in memory, so they end when the server restarts and are not shared between instances. For friends on the same network, run the same two commands and give them `http://<your-ip>:3000`.
+
+### How it works
+
+- Each player's own game simulates their car and sends its state 20 times a second. The server only passes this on and runs the rooms.
+- `RemoteCar` predicts where other cars are now, and blends out errors as updates arrive.
+- When cars touch, each game moves only its own car.
+- The server trusts the players' positions and times. That is fine among friends, but does not stop cheating.
+
+## Damage and pit stops
+
+Hitting a rail damages the front, rear, left or right of the car. Damage costs some speed, cornering or grip. Badly damaged cars smoke and lose parts.
+
+To repair, drive through the blue box in the pit lane at 30 km/h or less. The lane is on the right, just after the start line. Restarting also repairs the car.
+
+## Structure
+
+```
+public/           Static files. Empty for now: models and sounds are made in code
+src/
+  core/           Game loop, renderer, rear-view mirror, shared maths and geometry helpers
+  physics/        Car handling, barrier collisions and damage
+  vehicles/       Car model, dents, loose parts, smoke, skid marks, gears
+  tracks/         Track centre line, road, terrain and scenery
+  race/           Simulation step, countdown, lap timing, saved best lap
+  input/          Keyboard
+  camera/         Chase camera
+  items/          Item boxes, oil, rockets and shields
+  net/            Messages, room connection and other players' cars
+  audio/          Generated engine, tyre and impact sounds
+  ui/             Menus and in-race display
+  config/         Car handling values and track layouts
+server/           Online rooms, and the web server for the built game
+tests/            Unit tests, including an autopilot that drives full laps
+```
+
+## Design rules
+
+- The simulation runs in fixed steps of 1/120 s, so handling does not depend on frame rate.
+- `physics/`, `race/Simulation.ts` and `race/TimeTrial.ts` contain no rendering, sound or input.
+- A car is driven only through `Controls`, and `CarState` is plain data.
+
+## Tuning
+
+- **Handling:** `src/config/car.ts`. For more drift, lower `grip` or `handbrakeGrip`; for tighter corners, raise `maxLateralAccel`. Nitro strength, duration and refill times are there too.
+- **Damage:** `src/config/damage.ts` sets how hard a hit must be and how much performance it costs, when parts fall off and how fast the pits repair.
+- **Items:** `src/config/items.ts` sets where the boxes are, the odds, and how strong each item is.
+- **Track:** `src/config/track.ts`. The tests check that corners are wide enough and that sections do not overlap.

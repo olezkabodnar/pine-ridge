@@ -1,0 +1,149 @@
+import {
+  BoxGeometry, BufferGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
+} from 'three';
+import { MeshBuilder } from '../core/geometry';
+import { createRandom } from '../core/math';
+import type { TrackPath, TrackSample } from './TrackPath';
+
+/** Grass verge continues this far past the barrier, then drops below the terrain. */
+export const VERGE_MARGIN = 5;
+const CURB_CURVATURE = 1 / 110;
+
+type Edge = { offset: number; y: number };
+
+const point = (s: TrackSample, e: Edge) => [s.x + s.rx * e.offset, s.y + e.y, s.z + s.rz * e.offset];
+
+/** Builds a strip that follows the track between two edges. `color` may return null to leave a gap. */
+function strip(path: TrackPath, left: Edge, right: Edge, color: (index: number) => Color | null): BufferGeometry {
+  const mesh = new MeshBuilder();
+  path.samples.forEach((s, i) => {
+    const c = color(i);
+    if (!c) return;
+    const next = path.at(i + 1);
+    mesh.quad(point(s, left), point(s, right), point(next, right), point(next, left), c);
+  });
+  return mesh.build();
+}
+
+export function createTrackMesh(path: TrackPath): Group {
+  const group = new Group();
+  const { roadHalfWidth: half, barrierOffset, pit } = path.config;
+  const between = (i: number, from: number, to: number) => {
+    const d = path.fromStart(i * path.spacing);
+    return d >= from && d < to;
+  };
+  const inLane = (i: number) => between(i, pit.laneFrom, pit.laneTo);
+  const inBox = (i: number) => between(i, pit.boxFrom, pit.boxTo);
+  const random = createRandom(7);
+
+  const add = (geometry: BufferGeometry, layer = 0, doubleSided = false, roughness = 0.95) => {
+    const material = new MeshStandardMaterial({
+      vertexColors: true, flatShading: true, roughness, side: doubleSided ? DoubleSide : 0,
+      // Higher layers are drawn on top of the surface below them.
+      polygonOffset: layer > 0, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer * 4,
+    });
+    const mesh = new Mesh(geometry, material);
+    // Thin rails would show speckled shadows on themselves, so they only cast them.
+    mesh.receiveShadow = !doubleSided;
+    mesh.castShadow = doubleSided;
+    group.add(mesh);
+  };
+
+  // Asphalt: four lanes of slightly different patches
+  for (let lane = 0; lane < 4; lane++) {
+    const a = -half + (lane * half) / 2;
+    const shades = path.samples.map(() => new Color(0x4b4d55).multiplyScalar(0.94 + random() * 0.12));
+    add(strip(path, { offset: a, y: 0 }, { offset: a + half / 2, y: 0 }, (i) => shades[Math.floor(i / 3) * 3]));
+  }
+
+  // Grass verges with mown stripes
+  const grass = [new Color(0x7d9a45), new Color(0x718d3e)];
+  const outer = barrierOffset + VERGE_MARGIN;
+  const stripe = (i: number) => grass[Math.floor(i / 5) % 2];
+  add(strip(path, { offset: -outer, y: 0 }, { offset: -half, y: 0 }, stripe));
+  add(strip(path, { offset: half, y: 0 }, { offset: barrierOffset, y: 0 }, (i) => (inLane(i) ? null : stripe(i))));
+  add(strip(path, { offset: barrierOffset, y: 0 }, { offset: outer, y: 0 }, stripe));
+  add(strip(path, { offset: -outer - 5, y: -4 }, { offset: -outer, y: 0 }, stripe));
+  add(strip(path, { offset: outer, y: 0 }, { offset: outer + 5, y: -4 }, stripe));
+
+  // Pit lane, with a painted box where cars are repaired
+  const laneShades = [new Color(0x5a5c63), new Color(0x565860)];
+  const boxPaint = [new Color(0x2f7f9f), new Color(0x2b7592)];
+  const boxEdge = new Color(0xf6efe0);
+  add(strip(path, { offset: half, y: 0 }, { offset: barrierOffset, y: 0 }, (i) => (inLane(i) ? laneShades[Math.floor(i / 3) % 2] : null)));
+  add(strip(path, { offset: half + 0.5, y: 0.01 }, { offset: barrierOffset - 0.5, y: 0.01 }, (i) => (inBox(i) ? boxPaint[i % 2] : null)), 1);
+  for (const offset of [half + 0.5, barrierOffset - 0.7]) {
+    add(strip(path, { offset, y: 0.015 }, { offset: offset + 0.2, y: 0.015 }, (i) => (inBox(i) ? boxEdge : null)), 2);
+  }
+
+  // Painted lines
+  const white = new Color(0xe9e6dc);
+  add(strip(path, { offset: -half + 0.35, y: 0.01 }, { offset: -half + 0.55, y: 0.01 }, () => white), 1);
+  add(strip(path, { offset: half - 0.55, y: 0.01 }, { offset: half - 0.35, y: 0.01 }, () => white), 1);
+  add(strip(path, { offset: -0.09, y: 0.01 }, { offset: 0.09, y: 0.01 }, (i) => (i % 6 < 2 ? white : null)), 1);
+
+  // Curbs, extended a little before and after each corner
+  const red = new Color(0xc7392f);
+  const curbed = path.samples.map((_, i) => {
+    for (let k = -6; k <= 6; k++) if (Math.abs(path.at(i + k).curvature) > CURB_CURVATURE) return true;
+    return false;
+  });
+  const curbColor = (i: number) => (curbed[i] ? (i % 2 ? white : red) : null);
+  add(strip(path, { offset: -half - 0.9, y: 0.02 }, { offset: -half + 0.15, y: 0.07 }, curbColor), 2);
+  add(strip(path, { offset: half - 0.15, y: 0.07 }, { offset: half + 0.9, y: 0.02 }, curbColor), 2);
+
+  // Guard rails: two beams on each side, with posts
+  const steel = new Color(0xc9cdd0);
+  const accent = new Color(0xd8493a);
+  for (const side of [-1, 1]) {
+    const offset = side * barrierOffset;
+    const beam = (i: number) => (Math.floor(i / 8) % 4 === 0 ? accent : steel);
+    add(strip(path, { offset, y: 0.62 }, { offset: offset + side * 0.06, y: 0.95 }, beam), 0, true, 0.5);
+    add(strip(path, { offset, y: 0.22 }, { offset: offset + side * 0.06, y: 0.52 }, () => steel), 0, true, 0.5);
+  }
+  const every = 2;
+  const perSide = Math.floor(path.samples.length / every);
+  const posts = new InstancedMesh(
+    new BoxGeometry(0.12, 1, 0.12),
+    new MeshStandardMaterial({ color: 0x6d7276, roughness: 0.7 }),
+    perSide * 2,
+  );
+  const matrix = new Matrix4();
+  for (let i = 0; i < perSide * 2; i++) {
+    const s = path.at((i % perSide) * every);
+    const offset = (i < perSide ? -1 : 1) * (barrierOffset + 0.14);
+    matrix.makeRotationY(Math.atan2(s.tx, s.tz)).setPosition(s.x + s.rx * offset, s.y + 0.45, s.z + s.rz * offset);
+    posts.setMatrixAt(i, matrix);
+  }
+  posts.castShadow = true;
+  posts.frustumCulled = false;
+  group.add(posts);
+
+  group.add(createStartLine(path));
+  return group;
+}
+
+function createStartLine(path: TrackPath): Mesh {
+  const mesh = new MeshBuilder();
+  const s = path.at(0);
+  const colors = [new Color(0xf0eee6), new Color(0x202126)];
+  const half = path.config.roadHalfWidth - 0.6;
+  const columns = 16;
+  const size = (half * 2) / columns;
+  const at = (across: number, along: number) => [
+    s.x + s.rx * across + s.tx * along, s.y + 0.012, s.z + s.rz * across + s.tz * along,
+  ];
+  for (let col = 0; col < columns; col++) {
+    for (let row = 0; row < 3; row++) {
+      const x = -half + col * size;
+      const z = (row - 1.5) * size;
+      mesh.quad(at(x, z), at(x + size, z), at(x + size, z + size), at(x, z + size), colors[(col + row) % 2]);
+    }
+  }
+  const line = new Mesh(
+    mesh.build(),
+    new MeshStandardMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 }),
+  );
+  line.receiveShadow = true;
+  return line;
+}

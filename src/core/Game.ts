@@ -1,0 +1,435 @@
+import { GameAudio } from '../audio/GameAudio';
+import { ChaseCamera } from '../camera/ChaseCamera';
+import { cssColor } from '../config/players';
+import { pineRidge } from '../config/track';
+import { Keyboard, type Action } from '../input/Keyboard';
+import { itemConfig } from '../config/items';
+import { ItemField, type ItemEvent } from '../items/ItemField';
+import { ItemView } from '../items/ItemView';
+import { Opponents } from '../net/Opponents';
+import { packSnapshot, type PlayerInfo, type RoomInfo } from '../net/protocol';
+import { RoomClient } from '../net/RoomClient';
+import { localVelocity, noControls, type CarState, type Controls } from '../physics/carPhysics';
+import { addImpact, isDamaged, type Damage } from '../physics/damage';
+import { loadBestLap, saveBestLap } from '../race/bestLapStore';
+import { CarSimulation, gridPlace, STEP, type PitStatus } from '../race/Simulation';
+import { rank } from '../race/standings';
+import { COUNTDOWN, TimeTrial, type RaceEvent } from '../race/TimeTrial';
+import { createScenery } from '../tracks/scenery';
+import { createTerrain } from '../tracks/terrain';
+import { createTrackMesh } from '../tracks/trackMesh';
+import { TrackPath } from '../tracks/TrackPath';
+import { Hud, type Screen } from '../ui/Hud';
+import { OnlineMenu } from '../ui/OnlineMenu';
+import { CarRig } from '../vehicles/CarRig';
+import { gearbox } from '../vehicles/gearbox';
+import { View } from './View';
+
+/** Longest frame that is simulated. After a longer stall the game slows down instead of jumping. */
+const MAX_FRAME = 0.1;
+const SEND_INTERVAL = 1 / 20;
+const STANDINGS_INTERVAL = 0.25;
+
+/** An online race that this player is driving in. */
+interface OnlineRace {
+  room: RoomInfo;
+  me: PlayerInfo;
+  startedAt: number;
+  finished: boolean;
+  sendIn: number;
+  standingsIn: number;
+  /** Players from first to last. */
+  order: PlayerInfo[];
+  items: ItemField | null;
+}
+
+export class Game {
+  sim: CarSimulation;
+  race: TimeTrial;
+  /** Where driving input comes from. */
+  driver: () => Controls;
+
+  private readonly path = new TrackPath(pineRidge);
+  private readonly view: View;
+  private readonly rigs: CarRig[] = [];
+  private rig: CarRig;
+  private readonly opponents: Opponents;
+  private readonly itemView: ItemView;
+  private readonly camera: ChaseCamera;
+  private readonly audio = new GameAudio();
+  private readonly hud: Hud;
+  private readonly menu: OnlineMenu;
+  private room: RoomClient | null = null;
+  private online: OnlineRace | null = null;
+  private screen: Screen = 'title';
+  private previous: CarState;
+  private shownDamage: Damage | null = null;
+  private shownPit: PitStatus = 'none';
+  private warned = false;
+  private accumulator = 0;
+  private lastFrame = 0;
+
+  constructor(viewElement: HTMLElement, hudElement: HTMLElement) {
+    this.view = new View(viewElement);
+    const { scene } = this.view;
+    const terrain = createTerrain(this.path);
+    scene.add(terrain.mesh, createTrackMesh(this.path), createScenery(this.path, terrain));
+    this.rig = this.rigFor(0);
+    this.opponents = new Opponents(this.path, (slot) => this.rigFor(slot));
+    this.itemView = new ItemView(scene, this.path);
+    this.camera = new ChaseCamera(this.view.camera);
+
+    this.hud = new Hud(hudElement, this.path, {
+      start: () => this.onAction('start'),
+      online: () => this.openOnline(),
+      resume: () => this.onAction('pause'),
+      restart: () => this.onAction('restart'),
+      endRace: () => this.room?.send({ t: 'end' }),
+      leave: () => this.leaveRoom(),
+    });
+    this.menu = new OnlineMenu(hudElement, {
+      join: (name, code) => this.joinRoom(name, code),
+      back: () => this.leaveRoom(),
+      setItems: (on) => this.room?.send({ t: 'items', on }),
+      startRace: () => this.room?.send({ t: 'start' }),
+      leave: () => this.leaveRoom(),
+    });
+    this.view.setMirrorFrame(this.hud.mirror);
+    const keyboard = new Keyboard((action) => this.onAction(action));
+    this.driver = () => keyboard.read();
+    window.addEventListener('blur', () => this.screen === 'racing' && !this.online && this.setScreen('paused'));
+
+    this.sim = new CarSimulation(this.path);
+    this.previous = { ...this.sim.car };
+    this.race = this.createRace();
+    this.hud.setItems(null);
+    this.setScreen('title');
+    const invite = new URLSearchParams(location.search).get('room');
+    if (invite) this.openOnline(invite);
+  }
+
+  start(): void {
+    this.view.renderer.setAnimationLoop((now) => {
+      const dt = this.lastFrame ? Math.min((now - this.lastFrame) / 1000, MAX_FRAME) : 0;
+      this.lastFrame = now;
+      this.frame(dt);
+    });
+  }
+
+  private onAction(action: Action): void {
+    const inRace = this.screen === 'racing' || this.screen === 'paused';
+    if (action === 'mute') this.hud.notice(this.audio.toggleMute() ? 'Sound off' : 'Sound on');
+    else if (action === 'start' && this.screen === 'title') this.beginSolo();
+    else if (action === 'start' && this.screen === 'paused') this.setScreen('racing');
+    else if (action === 'restart' && inRace && !this.online) this.beginSolo();
+    else if (action === 'item1' && this.screen === 'racing') this.useItem(0);
+    else if (action === 'item2' && this.screen === 'racing') this.useItem(1);
+    else if (action === 'pause' && inRace) this.setScreen(this.screen === 'paused' ? 'racing' : 'paused');
+  }
+
+  private beginSolo(): void {
+    this.placeCar(new CarSimulation(this.path));
+    this.setScreen('racing');
+  }
+
+  /** Resets everything for a new race with this car. */
+  private placeCar(sim: CarSimulation): void {
+    this.sim = sim;
+    this.previous = { ...sim.car };
+    this.race = this.createRace();
+    this.accumulator = 0;
+    this.rig.clear();
+    this.hud.clearMessages();
+    this.camera.snap({ ...sim.car, y: sim.projection.height });
+  }
+
+  // Online rooms
+
+  private openOnline(code?: string, problem?: string): void {
+    this.setScreen('online');
+    this.menu.open(code, problem);
+  }
+
+  private joinRoom(name: string, code: string | undefined): void {
+    this.room = new RoomClient(name, code, {
+      onRoom: (room, me) => this.onRoom(room, me),
+      onStart: (room, me) => this.beginOnline(room, me),
+      onState: (id, packed) => this.opponents.receive(id, packed, performance.now()),
+      onItem: (id, event) => this.onItemEvent(id, event),
+      onEnd: (reason) => {
+        this.leaveRoom();
+        this.openOnline(code, reason);
+      },
+    });
+  }
+
+  private onRoom(room: RoomInfo, me: PlayerInfo): void {
+    if (this.screen === 'online') {
+      this.useSlot(me.slot);
+      this.setScreen('lobby');
+      history.replaceState(null, '', `?room=${room.code}`);
+    }
+    this.menu.showRoom(room, me);
+    this.hud.setHost(room.hostId === me.id);
+    if (!this.online) return;
+    Object.assign(this.online, { room, me });
+    this.opponents.refresh(room.players);
+    if (room.phase !== 'racing') this.endOnlineRace();
+  }
+
+  private beginOnline(room: RoomInfo, me: PlayerInfo): void {
+    this.online = { room, me, startedAt: performance.now(), finished: false, sendIn: 0, standingsIn: 0, order: [me], items: room.items ? new ItemField(this.path, me.id) : null };
+    this.opponents.begin(room.players.filter((p) => p.id !== me.id));
+    this.placeCar(new CarSimulation(this.path, gridPlace(me.slot)));
+    this.hud.setLaps(room.laps);
+    this.hud.setItems(this.online.items?.held ?? null);
+    this.setScreen('racing');
+  }
+
+  private finishOnlineRace(online: OnlineRace): void {
+    online.finished = true;
+    this.hud.setWarning('');
+    // Real time, because the simulation can run slow in a hidden tab
+    this.room?.send({ t: 'finish', time: (performance.now() - online.startedAt) / 1000 - COUNTDOWN });
+    this.setScreen('lobby');
+  }
+
+  private endOnlineRace(): void {
+    this.online = null;
+    this.opponents.clear();
+    this.hud.setLaps(null);
+    this.hud.setRivals([]);
+    this.hud.setItems(null);
+    this.hud.setWarning('');
+    this.itemView.hide();
+    this.placeCar(new CarSimulation(this.path));
+    this.setScreen('lobby');
+  }
+
+  private leaveRoom(): void {
+    this.room?.leave();
+    this.room = null;
+    if (this.online) this.endOnlineRace();
+    this.useSlot(0);
+    history.replaceState(null, '', location.pathname);
+    this.setScreen('title');
+  }
+
+  private updateOnline(online: OnlineRace, controls: Controls, dt: number): void {
+    const { sim } = this;
+    online.sendIn -= dt;
+    if (online.sendIn <= 0) {
+      online.sendIn = SEND_INTERVAL;
+      const s = packSnapshot({
+        time: performance.now(), car: sim.car, offRoad: sim.offRoad, damage: sim.damage, progress: this.race.progress,
+        controls: { braking: controls.brake > 0, handbrake: controls.handbrake },
+      });
+      this.room?.send({ t: 'state', s });
+    }
+
+    const rivals = this.opponents.list();
+    this.hud.setRivals(rivals.map((r) => ({ x: r.x, z: r.z, color: cssColor(r.player.slot) })));
+    online.standingsIn -= dt;
+    if (online.standingsIn > 0) return;
+    online.standingsIn = STANDINGS_INTERVAL;
+    const mine = { player: online.me, progress: this.race.progress };
+    const order = rank([mine, ...rivals].map((r) => ({ ...r, finish: r.player.finish })));
+    online.order = order.map((o) => o.player);
+    this.hud.setStandings(order.map(({ player }) => ({ name: player.name, color: cssColor(player.slot), me: player.id === online.me.id })));
+  }
+
+  // Items
+
+  private stepItems(online: OnlineRace): void {
+    const { items, order, me } = online;
+    if (!items) return;
+    const { car } = this.sim;
+    if (online.finished) return items.advance(STEP);
+    const place = order.findIndex((p) => p.id === me.id);
+    const rank = order.length > 1 ? place / (order.length - 1) : 0.5;
+    const { events, picked, hit } = items.step(STEP, car, this.race.progress, rank);
+    for (const e of events) this.room?.send({ t: 'item', e });
+    if (picked) {
+      this.hud.setItems(items.held);
+      this.audio.beep(740, 0.1);
+      this.audio.beep(1110, 0.18, 0.08);
+    }
+    if (!hit) return;
+    const name = hit.by === 'oil' ? 'oil slick' : 'rocket';
+    if (hit.blocked) this.hud.notice(`Blocked the ${name}`, 'faster', 1600);
+    else {
+      const who = order.find((p) => p.id === hit.owner)?.name;
+      this.hud.notice(hit.owner === me.id ? 'You hit your own oil slick' : `Hit by ${who ? `${who}'s` : 'a'} ${name}`, 'slower', 2000);
+      this.camera.hit(12);
+      if (hit.by === 'rocket') this.sim.damage = addImpact(this.sim.damage, itemConfig.rocketImpact, -1, 0);
+    }
+    this.audio.hit(hit.blocked ? 4 : 12);
+    if (hit.by === 'rocket') this.itemView.burst(car.x, this.sim.projection.height, car.z);
+  }
+
+  private useItem(slot: number): void {
+    const { online, race } = this;
+    if (!online?.items?.held[slot] || online.finished || !race.running) return;
+    const place = online.order.findIndex((p) => p.id === online.me.id);
+    const ahead = online.order.slice(0, Math.max(0, place)).filter((p) => p.finish === null).at(-1);
+    const event = online.items.use(slot, this.sim.car, race.progress, this.sim.projection.lateral, ahead?.id ?? null);
+    // Still held if it could not be used, for example while spinning
+    if (online.items.held[slot]) return;
+    this.hud.setItems(online.items.held);
+    this.audio.beep(520, 0.12);
+    if (event) this.room?.send({ t: 'item', e: event });
+  }
+
+  private onItemEvent(from: string, event: ItemEvent): void {
+    const { online } = this;
+    if (!online?.items) return;
+    if (event.k === 'gone') {
+      const rocket = online.items.rockets.get(event.id);
+      const owner = (rocket ?? online.items.oils.get(event.id))?.owner;
+      const victim = this.opponents.list().find((o) => o.player.id === from);
+      if (victim && rocket) this.itemView.burst(victim.x, this.path.project(victim.x, victim.z).height, victim.z);
+      if (victim && owner === online.me.id && !online.finished) {
+        const { name } = victim.player;
+        this.hud.notice(event.hit ? `You hit ${name}` : `${name} blocked it`, event.hit ? 'faster' : '', 1600);
+      }
+    }
+    online.items.receive(event, from);
+  }
+
+  private drawItems(online: OnlineRace, dt: number): void {
+    const { items, me } = online;
+    if (!items) return;
+    const cars = new Map(this.opponents.list().map((o) => [o.player.id, o]));
+    const mine = { x: this.rig.pose.x, z: this.rig.pose.z, progress: this.race.progress };
+    this.itemView.update(items, (id) => (id === me.id ? mine : (cars.get(id) ?? null)), this.view.camera.position, dt);
+    const warn = items.threatened && !online.finished;
+    if (warn && !this.warned) this.audio.beep(1250, 0.3);
+    this.warned = warn;
+    this.hud.setWarning(warn ? 'Rocket incoming' : '');
+  }
+
+  // Shared by solo and online
+
+  private rigFor(slot: number): CarRig {
+    return (this.rigs[slot] ??= new CarRig(this.view.scene, this.path, slot));
+  }
+
+  /** Switches to the car in this seat's colour. */
+  private useSlot(slot: number): void {
+    const rig = this.rigFor(slot);
+    if (rig !== this.rig) this.rig.hide();
+    this.rig = rig;
+    rig.setName(null);
+    rig.show();
+  }
+
+  private createRace(): TimeTrial {
+    const { id, sectors } = this.path.config;
+    // Items make laps faster or slower, so online laps are kept apart from the time trial.
+    const best = this.online ? null : loadBestLap(id, sectors);
+    const race = new TimeTrial(this.path.length, sectors, this.sim.projection.distance, best);
+    this.hud.setBest(race.best?.time);
+    return race;
+  }
+
+  private setScreen(screen: Screen): void {
+    this.screen = screen;
+    this.hud.show(screen, this.online !== null);
+    if (screen !== 'racing') return;
+    this.audio.start();
+    // A focused text box would swallow the driving keys
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
+
+  private readControls(): Controls {
+    if (this.online?.finished) return { ...noControls(), brake: localVelocity(this.sim.car).forward > 1 ? 0.6 : 0 };
+    return this.screen === 'racing' ? this.driver() : noControls();
+  }
+
+  private frame(dt: number): void {
+    const now = performance.now();
+    const online = this.online;
+    // An online race goes on behind the menus.
+    const running = this.screen === 'racing' || online !== null;
+    const controls = this.readControls();
+
+    if (running) {
+      const others = online && !online.finished ? this.opponents.solid(now) : [];
+      this.accumulator += dt;
+      while (this.accumulator >= STEP) {
+        this.accumulator -= STEP;
+        this.previous = { ...this.sim.car };
+        if (this.race.running) this.onImpact(this.sim.step(controls, others));
+        for (const e of this.race.update(STEP, this.sim.projection.distance)) this.onRaceEvent(e);
+        if (online && this.race.running) this.stepItems(online);
+      }
+    }
+
+    const { sim, race } = this;
+    if (sim.damage !== this.shownDamage) {
+      this.shownDamage = sim.damage;
+      this.hud.setDamage(sim.damage);
+    }
+    if (sim.pitStatus !== this.shownPit) {
+      if (this.shownPit === 'repairing' && !isDamaged(sim.damage) && running) this.audio.beep(990, 0.3);
+      this.shownPit = sim.pitStatus;
+      this.hud.setPit(sim.pitStatus);
+    }
+
+    const { car } = sim;
+    const { forward, right } = localVelocity(car);
+    const { gear, rpm } = gearbox(forward);
+    // Let the player rev the engine on the grid
+    const shownRpm = race.running ? rpm : controls.throttle * 0.7;
+    let sliding = 0;
+
+    if (this.screen !== 'paused' || online) {
+      const eye = this.view.camera.position;
+      sliding = this.rig.update(
+        {
+          previous: this.previous, current: car, blend: this.accumulator / STEP, controls,
+          damage: sim.damage, offRoad: sim.offRoad, trackIndex: sim.projection.index,
+        },
+        eye,
+        dt,
+      );
+      const { pose } = this.rig;
+      if (online) {
+        this.opponents.update(now, eye, dt);
+        this.updateOnline(online, controls, dt);
+        this.drawItems(online, dt);
+      }
+      if (this.screen === 'racing' || this.screen === 'paused') this.camera.follow(pose, car, dt);
+      else this.camera.showcase(pose, dt);
+      this.view.focusLight(pose.x, pose.y, pose.z);
+      this.hud.update(race, car, forward, gear, shownRpm, pose);
+    }
+    this.audio.update(shownRpm, controls.throttle, sliding, Math.hypot(forward, right), car.nitroActive, running);
+    const showMirror = this.screen === 'racing' || this.screen === 'paused';
+    this.view.render(showMirror ? this.rig.root : undefined);
+  }
+
+  private onImpact(impact: number): void {
+    if (impact < 1.5) return;
+    this.audio.hit(impact);
+    this.camera.hit(impact);
+  }
+
+  private onRaceEvent(e: RaceEvent): void {
+    const { online } = this;
+    if (online?.finished) return;
+    this.hud.event(e);
+    if (e.type === 'count') this.audio.beep(440);
+    else if (e.type === 'go') this.audio.beep(880, 0.5);
+    else if (e.type === 'split') this.audio.beep(660, 0.12);
+    else {
+      this.audio.beep(660, 0.15);
+      this.audio.beep(990, 0.3, 0.12);
+      if (e.isBest && this.race.best) {
+        if (!online) saveBestLap(this.path.config.id, this.race.best);
+        this.hud.setBest(this.race.best.time);
+      }
+      if (online && e.lap >= online.room.laps) this.finishOnlineRace(online);
+    }
+  }
+}

@@ -1,0 +1,100 @@
+import type { CarState, Controls } from '../physics/carPhysics';
+import type { ItemEvent } from '../items/ItemField';
+import type { Damage } from '../physics/damage';
+
+/** Messages shared by the game and the server. */
+
+export interface PlayerInfo {
+  id: string;
+  name: string;
+  /** Seat in the room: decides colour and grid position. */
+  slot: number;
+  /** False for someone who joined during a race and is waiting for the next one. */
+  racing: boolean;
+  /** Total race time in seconds, once finished. */
+  finish: number | null;
+}
+
+export interface RoomInfo {
+  code: string;
+  hostId: string;
+  phase: 'lobby' | 'racing' | 'results';
+  laps: number;
+  /** Whether item boxes are on. */
+  items: boolean;
+  players: PlayerInfo[];
+}
+
+export type ClientMessage =
+  | { t: 'join'; name: string; code?: string }
+  | { t: 'start' }
+  /** The host ends the race early. */
+  | { t: 'end' }
+  /** The host turns item boxes on or off. */
+  | { t: 'items'; on: boolean }
+  | { t: 'finish'; time: number }
+  | { t: 'item'; e: ItemEvent }
+  | { t: 'state'; s: number[] };
+
+export type ServerMessage =
+  | { t: 'joined'; id: string }
+  | { t: 'room'; room: RoomInfo }
+  | { t: 'start' }
+  | { t: 'state'; id: string; s: number[] }
+  | { t: 'item'; id: string; e: ItemEvent }
+  | { t: 'error'; message: string };
+
+export const SOCKET_PATH = '/play';
+
+/** What other players need to draw a car. */
+export interface Snapshot {
+  /** Sender's clock in milliseconds. */
+  time: number;
+  car: Pick<CarState, 'x' | 'z' | 'heading' | 'vx' | 'vz' | 'yawRate' | 'steer' | 'nitroActive' | 'stun' | 'shield'>;
+  controls: Pick<Controls, 'handbrake'> & { braking: boolean };
+  offRoad: boolean;
+  damage: Damage;
+  /** Metres driven since the start line. */
+  progress: number;
+}
+
+const LENGTH = 14;
+const round = (v: number, digits: number) => Number(v.toFixed(digits));
+
+/** Snapshots are sent many times a second, so they travel as a short list of numbers. */
+export function packSnapshot({ time, car, controls, offRoad, damage, progress }: Snapshot): number[] {
+  const flags = (car.nitroActive ? 1 : 0) | (controls.braking ? 2 : 0) | (controls.handbrake ? 4 : 0) | (offRoad ? 8 : 0) | (car.shield > 0 ? 16 : 0) | (car.stun > 0 ? 32 : 0);
+  return [
+    Math.round(time), round(car.x, 2), round(car.z, 2), round(car.heading, 3), round(car.vx, 2), round(car.vz, 2),
+    round(car.yawRate, 3), round(car.steer, 2), flags,
+    round(damage.front, 2), round(damage.rear, 2), round(damage.left, 2), round(damage.right, 2), round(progress, 1),
+  ];
+}
+
+export function isPackedSnapshot(s: unknown): s is number[] {
+  return Array.isArray(s) && s.length === LENGTH && s.every((v) => typeof v === 'number' && Number.isFinite(v));
+}
+
+const isId = (v: unknown) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
+
+export function isItemEvent(value: unknown): value is ItemEvent {
+  if (typeof value !== 'object' || value === null) return false;
+  const e = value as Record<string, unknown>;
+  if (e.k === 'box') return Number.isInteger(e.i) && (e.i as number) >= 0 && (e.i as number) < 100;
+  if (!isId(e.id)) return false;
+  if (e.k === 'oil') return Number.isFinite(e.x) && Number.isFinite(e.z);
+  if (e.k === 'rocket') return (e.target === '' || isId(e.target)) && Number.isFinite(e.from) && Number.isFinite(e.side);
+  return e.k === 'gone' && typeof e.hit === 'boolean';
+}
+
+export function unpackSnapshot(s: number[]): Snapshot {
+  const [time, x, z, heading, vx, vz, yawRate, steer, flags, front, rear, left, right, progress] = s;
+  return {
+    time,
+    car: { x, z, heading, vx, vz, yawRate, steer, nitroActive: (flags & 1) > 0, shield: flags & 16 ? 1 : 0, stun: flags & 32 ? 1 : 0 },
+    controls: { braking: (flags & 2) > 0, handbrake: (flags & 4) > 0 },
+    offRoad: (flags & 8) > 0,
+    damage: { front, rear, left, right },
+    progress,
+  };
+}
