@@ -13,7 +13,7 @@ import type { Hud, Screen } from '../ui/Hud';
 import { CarRig } from '../vehicles/CarRig';
 import type { Ground } from '../vehicles/CarView';
 import { ArenaCamera } from './ArenaCamera';
-import { ArenaCar, noArenaControls, type ArenaControls } from './ArenaCar';
+import { ArenaCar, noArenaControls, settle, type ArenaControls } from './ArenaCar';
 import { ArenaView } from './ArenaView';
 import { createBall, hitBall, stepBall, type Ball } from './ball';
 import { Bot } from './bot';
@@ -46,6 +46,13 @@ interface Other { player: PlayerInfo; remote: RemoteCar; rig: CarRig }
 /** A bot that is simulated here: alone, or as the host of a room. */
 interface LocalBot { team: Team; car: ArenaCar; brain: Bot; previous: CarState; rig: CarRig }
 interface TeamCar { team: Team; state: CarState }
+
+/** The predicted place of a car is a little off where the wall curves. */
+function sampleOnSurface(remote: RemoteCar, now: number): CarState {
+  const state = { ...remote.sample(now) };
+  if (!state.air) settle(state);
+  return state;
+}
 
 /**
  * The ball game, solo against a bot or online.
@@ -250,7 +257,7 @@ export class ArenaMode {
       if (online) this.match.follow(dt);
       else this.match.step(dt);
       this.announce();
-      const remotes = [...this.others.values()].filter((o) => !o.remote.isStale(now)).map((o) => ({ team: o.player.team, state: o.remote.sample(now) }));
+      const remotes = [...this.others.values()].filter((o) => !o.remote.isStale(now)).map((o) => ({ team: o.player.team, state: sampleOnSurface(o.remote, now) }));
       this.accumulator += dt;
       while (this.accumulator >= STEP) {
         this.accumulator -= STEP;
@@ -278,7 +285,7 @@ export class ArenaMode {
         rig.update({ previous, current: car.state, blend, controls: noArenaControls(), damage: NO_DAMAGE, offRoad: false }, eye, dt);
       }
       for (const { remote, rig } of this.others.values()) {
-        const current = remote.sample(now);
+        const current = sampleOnSurface(remote, now);
         const braking = remote.latest?.controls.braking ? 1 : 0;
         rig.update({ previous: current, current, blend: 1, controls: { brake: braking, handbrake: false }, damage: NO_DAMAGE, offRoad: false }, eye, dt);
       }
@@ -309,7 +316,7 @@ export class ArenaMode {
     const drawn = (state: CarState, { pose }: CarRig): CarState => ({ ...state, x: pose.x, y: pose.y, z: pose.z, heading: pose.heading });
     const cars: Record<string, CarState> = { [ME]: drawn(this.car.state, this.rig) };
     for (const [id, { car, rig }] of this.bots) cars[id] = drawn(car.state, rig);
-    for (const [id, { remote, rig }] of this.others) cars[id] = drawn(remote.sample(now), rig);
+    for (const [id, { remote, rig }] of this.others) cars[id] = drawn(sampleOnSurface(remote, now), rig);
     this.replay.record({ time: this.time, ball, cars });
   }
 

@@ -64,7 +64,7 @@ const template = `
   <section class="menu title-menu">
     <h1 data-id="trackName"></h1>
     <p class="race-only">Time trial. <span data-id="titleBest"></span></p>
-    <p class="arena-only">Drive the ball into the orange goal. The button below starts a match against one bot.</p>
+    <p class="arena-only">Drive the ball into the orange goal. Speed up to drive on the walls. Alone, you play one bot.</p>
     <div data-id="tracks"></div>
     <button data-id="start">Start driving <kbd>Enter</kbd></button>
     <div class="pair">

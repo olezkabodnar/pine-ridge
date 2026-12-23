@@ -18,6 +18,9 @@ export const arena = {
   /** Radius of the rounded corners. */
   corner: 16,
   wallHeight: 16,
+  /** Radius of the curve between the floor and the walls. It runs out over this distance next to a goal. */
+  curve: 6,
+  curveEnd: 8,
   ceiling: 26,
   goalHalfWidth: 13,
   goalHeight: 8.5,
@@ -54,7 +57,7 @@ export const matchConfig = { length: 180, countdown: 3, celebration: 1.3 + REPLA
 
 export const padConfig = {
   /** [x, z]. Mirrored to all four quarters of the pitch. */
-  big: [[36, 50], [40, 0]] as [number, number][],
+  big: [[36, 50], [37, 0]] as [number, number][],
   small: [[0, 30], [15, 46], [17, 14], [30, 25]] as [number, number][],
   bigAmount: 1,
   smallAmount: 0.18,
@@ -87,7 +90,21 @@ export const arenaCar: CarConfig = {
   nitro: { ...carConfig.nitro, extraAccel: 24, extraTopSpeed: 15, duration: 2.6, refillTime: Infinity, driftRefillTime: Infinity, minToStart: 0.02 },
 };
 
+/** Driving on walls. */
+export const wallConfig = {
+  /** Weaker than in the air, so the engine can beat it. */
+  gravity: 10,
+  /** Below this speed, a car falls off where the wall is steep. */
+  minSpeed: 5,
+  /** A surface is steep if the car's roof points up less than this. 1 is straight up, 0 is a vertical wall. */
+  steep: 0.5,
+  /** Tighter curves than this are too sharp to drive up. */
+  minCurve: 1.5,
+};
+
 export const airConfig = {
+  /** How fast a car turns its wheels back down, in radians per second. */
+  levelRate: 3,
   gravity: 24,
   jumpSpeed: 10.5,
   secondJumpSpeed: 9.5,
@@ -101,5 +118,6 @@ export const airConfig = {
   /** Nitro in the air pushes forward and up. */
   nitroForward: 14,
   nitroLift: 30,
+  maxClimb: 16,
   maxSpeed: 52,
 };

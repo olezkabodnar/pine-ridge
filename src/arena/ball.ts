@@ -2,7 +2,8 @@ import { arena, ballConfig as cfg } from '../config/arena';
 import { carConfig } from '../config/car';
 import { clamp } from '../core/math';
 import type { CarState } from '../physics/carPhysics';
-import { eachWall } from './geometry';
+import { forwardOf, rightOf } from '../physics/tilt';
+import { curveAt, eachWall } from './geometry';
 
 export interface Ball { x: number; y: number; z: number; vx: number; vy: number; vz: number }
 
@@ -40,6 +41,14 @@ function keepInside(b: Ball, dt: number): number {
     b.vz += nz * back;
   };
   eachWall(b, cfg.radius, bounce);
+  // The curve at the foot of the walls
+  const wall = curveAt(b);
+  if (wall && wall.away < wall.radius && b.y < wall.radius && wall.radius > cfg.radius) {
+    const [a, up] = [wall.radius - wall.away, wall.radius - b.y];
+    const d = Math.hypot(a, up);
+    const depth = d - (wall.radius - cfg.radius);
+    if (depth > 0) bounce((wall.nx * a) / d, up / d, (wall.nz * a) / d, depth);
+  }
   if (b.y > arena.ceiling - cfg.radius) bounce(0, -1, 0, b.y - (arena.ceiling - cfg.radius));
   if (b.y <= cfg.radius) {
     bounce(0, 1, 0, cfg.radius - b.y);
@@ -53,15 +62,16 @@ function keepInside(b: Ball, dt: number): number {
 
 /** Lets a car hit the ball. Returns the speed of the hit, or null if they do not touch. */
 export function hitBall(b: Ball, car: CarState): number | null {
-  const sin = Math.sin(car.heading);
-  const cos = Math.cos(car.heading);
-  const [dx, dz] = [b.x - car.x, b.z - car.z];
+  const f = forwardOf(car);
+  const r = rightOf(car);
+  const [dx, dy, dz] = [b.x - car.x, b.y - car.y, b.z - car.z];
   // Closest point of the car's box to the ball
-  const along = clamp(dx * sin + dz * cos, -carConfig.halfLength, carConfig.halfLength);
-  const across = clamp(dx * cos - dz * sin, -carConfig.halfWidth, carConfig.halfWidth);
-  const px = car.x + sin * along + cos * across;
-  const pz = car.z + cos * along - sin * across;
-  const py = clamp(b.y, car.y, car.y + CAR_HEIGHT);
+  const along = clamp(dx * f.x + dy * f.y + dz * f.z, -carConfig.halfLength, carConfig.halfLength);
+  const across = clamp(dx * r.x + dy * r.y + dz * r.z, -carConfig.halfWidth, carConfig.halfWidth);
+  const above = clamp(dx * car.upX + dy * car.upY + dz * car.upZ, 0, CAR_HEIGHT);
+  const px = car.x + f.x * along + r.x * across + car.upX * above;
+  const py = car.y + f.y * along + r.y * across + car.upY * above;
+  const pz = car.z + f.z * along + r.z * across + car.upZ * above;
   let [nx, ny, nz] = [b.x - px, b.y - py, b.z - pz];
   const distance = Math.hypot(nx, ny, nz);
   if (distance >= cfg.radius) return null;
@@ -74,11 +84,14 @@ export function hitBall(b: Ball, car: CarState): number | null {
   b.z += nz * overlap;
   const closing = (car.vx - b.vx) * nx + (car.vy - b.vy) * ny + (car.vz - b.vz) * nz;
   if (closing > 0) {
-    const flat = Math.hypot(nx, ny * cfg.loft, nz) || 1;
+    // Less of the hit goes away from the surface the car is on
+    const less = (nx * car.upX + ny * car.upY + nz * car.upZ) * (1 - cfg.loft);
+    const [hx, hy, hz] = [nx - car.upX * less, ny - car.upY * less, nz - car.upZ * less];
+    const flat = Math.hypot(hx, hy, hz) || 1;
     const force = closing * (1 + cfg.punch);
-    b.vx += (nx / flat) * force;
-    b.vy += ((ny * cfg.loft) / flat) * force;
-    b.vz += (nz / flat) * force;
+    b.vx += (hx / flat) * force;
+    b.vy += (hy / flat) * force;
+    b.vz += (hz / flat) * force;
     const speed = Math.hypot(b.vx, b.vy, b.vz);
     if (speed > cfg.maxSpeed) for (const k of ['vx', 'vy', 'vz'] as const) b[k] *= cfg.maxSpeed / speed;
     car.vx -= nx * closing * 0.2;
@@ -90,9 +103,13 @@ export function hitBall(b: Ball, car: CarState): number | null {
   keepInside(b, 0);
   car.x += b.x - before.x;
   car.z += b.z - before.z;
-  if (b.y > before.y && ny < -0.5) {
+  const onWall = !car.air && car.upY < 0.9;
+  if (onWall || (b.y > before.y && ny < -0.5)) {
     car.y += b.y - before.y;
-    car.vy = Math.max(car.vy, 0);
+    if (!onWall) {
+      car.vy = Math.max(car.vy, 0);
+      car.air ||= car.y > 0;
+    }
   }
   return Math.max(0, closing);
 }

@@ -35,7 +35,8 @@ export class Bot {
     const distance = Math.hypot(ball.x - car.x, ball.z - car.z);
 
     // Where the ball will be when the car gets there
-    const pace = Math.hypot(car.vx, car.vz);
+    const pace = Math.hypot(car.vx, car.vy, car.vz);
+    const onFloor = !car.air && car.upY > 0.9;
     const ahead = clamp(distance / (this.skill.brakes ? Math.max(pace, 22) : 32), 0, 1.3);
     const bx = clamp(ball.x + ball.vx * ahead, -arena.halfWidth + 3, arena.halfWidth - 3);
     const bz = clamp(ball.z + ball.vz * ahead, -arena.halfLength - 2, arena.halfLength + 2);
@@ -64,6 +65,12 @@ export class Bot {
       const wide = car.x > 0 ? 1 : -1;
       tx = bx * 0.5 + wide * 9 * ranking;
       tz = bz - attack * (14 + 12 * ranking);
+      // Close to the own goal, wait in front of it and not on the curve beside it
+      const line = arena.halfLength - arena.curve - 7 + 4 * Math.min(ranking, 2);
+      if (tz * attack < -line) {
+        tz = -attack * line;
+        tx = clamp(tx, -arena.goalHalfWidth, arena.goalHalfWidth);
+      }
     }
     // Fetch nitro if the ball is far away
     if (car.nitro < 0.2 && distance > 30) {
@@ -88,11 +95,11 @@ export class Bot {
     c.handbrake = Math.abs(turn) > 1.5 && pace > 14;
     // Not at kick-off: a boosted first hit goes straight into the goal
     const kickOff = Math.hypot(now.x, now.z) < 1 && Math.hypot(now.vx, now.vz) < 1;
-    c.nitro = this.skill.nitro && !kickOff && !covering && Math.abs(turn) < 0.22 && behind && (distance > 22 || distance < 9) && car.y === 0;
+    c.nitro = this.skill.nitro && !kickOff && !covering && Math.abs(turn) < 0.22 && behind && (distance > 22 || distance < 9) && onFloor;
 
     // Jump at balls overhead, but not when they are out of reach
     const high = ball.y - ballConfig.radius;
-    if (this.skill.jumps && behind && distance < 7.5 && high > 1.6 && high < 5 && Math.abs(turn) < 0.6 && car.y === 0) c.jump = true;
+    if (this.skill.jumps && behind && distance < 7.5 && high > 1.6 && high < 5 && Math.abs(turn) < 0.6 && onFloor) c.jump = true;
 
     // Back away from walls
     this.stuckFor = pace < 1.5 && !arrived ? this.stuckFor + dt : 0;

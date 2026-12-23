@@ -1,5 +1,6 @@
 import type { CarConfig } from '../config/car';
 import { approach, clamp, damp } from '../core/math';
+import { forwardOf, rightOf } from './tilt';
 
 /** What a driver asks the car to do. Keyboard and, later, network players both produce this. */
 export interface Controls {
@@ -36,6 +37,12 @@ export interface CarState {
   /** Height above the ground and vertical speed. Cars only leave the ground in the arena. */
   y: number;
   vy: number;
+  /** Which way the roof points. Straight up, except on the walls of the arena. */
+  upX: number;
+  upY: number;
+  upZ: number;
+  /** True while no wheel touches anything. */
+  air: boolean;
   /** Seconds left of a flip. */
   flip: number;
 }
@@ -43,14 +50,13 @@ export interface CarState {
 export const noControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false });
 
 export function createCarState(x: number, z: number, heading: number, cfg: CarConfig): CarState {
-  return { x, z, heading, vx: 0, vz: 0, yawRate: 0, steer: 0, grip: cfg.grip, nitro: 1, nitroActive: false, stun: 0, shield: 0, emp: 0, ghost: 0, y: 0, vy: 0, flip: 0 };
+  return { x, z, heading, vx: 0, vz: 0, yawRate: 0, steer: 0, grip: cfg.grip, nitro: 1, nitroActive: false, stun: 0, shield: 0, emp: 0, ghost: 0, y: 0, vy: 0, upX: 0, upY: 1, upZ: 0, air: false, flip: 0 };
 }
 
 /** Velocity split into the car's own forward and right directions. */
 export function localVelocity(s: CarState): { forward: number; right: number } {
-  const sin = Math.sin(s.heading);
-  const cos = Math.cos(s.heading);
-  return { forward: s.vx * sin + s.vz * cos, right: -s.vx * cos + s.vz * sin };
+  const [f, r] = [forwardOf(s), rightOf(s)];
+  return { forward: s.vx * f.x + s.vy * f.y + s.vz * f.z, right: s.vx * r.x + s.vy * r.y + s.vz * r.z };
 }
 
 function updateNitro(s: CarState, c: Controls, cfg: CarConfig, offRoad: boolean, dt: number): void {

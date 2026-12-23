@@ -109,7 +109,7 @@ export class CarRig {
     this.sparks.visible = current.emp > 0;
     if (current.emp > 0) moveSparks(this.sparks);
     const { forward, right } = localVelocity(current);
-    const sliding = Math.hypot(forward, right) < 4 || frame.offRoad || current.y > 0.05 ? 0 : clamp((Math.abs(right) - 3.4) / 5, 0, 1);
+    const sliding = Math.hypot(forward, right) < 4 || frame.offRoad || current.air || current.upY < 0.95 ? 0 : clamp((Math.abs(right) - 3.4) / 5, 0, 1);
     this.tyres.update(this.pose, sliding, eye, dt);
     this.smoke.update(this.pose, current, damage.front, eye, dt);
     return sliding;

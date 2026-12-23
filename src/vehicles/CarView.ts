@@ -1,4 +1,4 @@
-import type { Scene } from 'three';
+import { Quaternion, Vector3, type Scene } from 'three';
 import { angleDelta, clamp, damp, lerp } from '../core/math';
 import { localVelocity, type CarState, type Controls } from '../physics/carPhysics';
 import { createCarModel, WHEEL_RADIUS, type CarModel } from './carModel';
@@ -19,6 +19,7 @@ export interface Ground {
 }
 
 const FLIP_TIME = 0.5;
+const UP = new Vector3(0, 1, 0);
 
 /** Draws one simulated car, with smoothing between simulation steps. */
 export class CarView {
@@ -26,6 +27,10 @@ export class CarView {
   readonly debris: Debris;
   private readonly dent: (damage: Damage) => void;
   readonly pose: CarPose = { x: 0, y: 0, z: 0, heading: 0 };
+  /** Which way the roof points, smoothed. */
+  private readonly up = UP.clone();
+  private readonly wanted = new Vector3();
+  private readonly lean = new Quaternion();
   private pitch = 0;
   private roll = 0;
   private lastForward = 0;
@@ -90,12 +95,15 @@ export class CarView {
       root.rotation.y += this.spin;
     }
 
-    if (lift > 0.05) root.rotation.x -= clamp(current.vy * 0.022, -0.3, 0.45);
+    if (current.air) root.rotation.x -= clamp(current.vy * 0.022, -0.3, 0.45);
     if (current.flip > 0 || this.flip > 0) {
       this.flip += dt / FLIP_TIME;
       if (this.flip < 1) root.rotation.x += this.flip * Math.PI * 2;
       else if (current.flip === 0) this.flip = 0;
     }
+
+    this.up.lerp(this.wanted.set(current.upX, current.upY, current.upZ), damp(22, dt)).normalize();
+    if (this.up.y < 0.9999) root.quaternion.premultiply(this.lean.setFromUnitVectors(UP, this.up));
 
     // Lean on the suspension
     const { forward } = localVelocity(current);

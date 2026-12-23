@@ -94,7 +94,7 @@ export const SOCKET_PATH = '/play';
 export interface Snapshot {
   /** Sender's clock in milliseconds. */
   time: number;
-  car: Pick<CarState, 'x' | 'z' | 'heading' | 'vx' | 'vz' | 'yawRate' | 'steer' | 'nitroActive' | 'stun' | 'shield' | 'emp' | 'ghost' | 'y' | 'vy' | 'flip'>;
+  car: Pick<CarState, 'x' | 'z' | 'heading' | 'vx' | 'vz' | 'yawRate' | 'steer' | 'nitroActive' | 'stun' | 'shield' | 'emp' | 'ghost' | 'y' | 'vy' | 'upX' | 'upY' | 'upZ' | 'air' | 'flip'>;
   controls: Pick<Controls, 'handbrake'> & { braking: boolean };
   offRoad: boolean;
   damage: Damage;
@@ -102,16 +102,16 @@ export interface Snapshot {
   progress: number;
 }
 
-const LENGTH = 16;
+const LENGTH = 18;
 const round = (v: number, digits: number) => Number(v.toFixed(digits));
 
 /** Snapshots are sent many times a second, so they travel as a short list of numbers. */
 export function packSnapshot({ time, car, controls, offRoad, damage, progress }: Snapshot): number[] {
-  const flags = (car.nitroActive ? 1 : 0) | (controls.braking ? 2 : 0) | (controls.handbrake ? 4 : 0) | (offRoad ? 8 : 0) | (car.shield > 0 ? 16 : 0) | (car.stun > 0 ? 32 : 0) | (car.emp > 0 ? 64 : 0) | (car.ghost > 0 ? 128 : 0) | (car.flip > 0 ? 256 : 0);
+  const flags = (car.nitroActive ? 1 : 0) | (controls.braking ? 2 : 0) | (controls.handbrake ? 4 : 0) | (offRoad ? 8 : 0) | (car.shield > 0 ? 16 : 0) | (car.stun > 0 ? 32 : 0) | (car.emp > 0 ? 64 : 0) | (car.ghost > 0 ? 128 : 0) | (car.flip > 0 ? 256 : 0) | (car.air ? 512 : 0);
   return [
     Math.round(time), round(car.x, 2), round(car.z, 2), round(car.heading, 3), round(car.vx, 2), round(car.vz, 2),
     round(car.yawRate, 3), round(car.steer, 2), flags,
-    round(damage.front, 2), round(damage.rear, 2), round(damage.left, 2), round(damage.right, 2), round(progress, 1), round(car.y, 2), round(car.vy, 2),
+    round(damage.front, 2), round(damage.rear, 2), round(damage.left, 2), round(damage.right, 2), round(progress, 1), round(car.y, 2), round(car.vy, 2), round(car.upX, 3), round(car.upZ, 3),
   ];
 }
 
@@ -146,10 +146,10 @@ export function isBallEvent(value: unknown): value is BallEvent {
 }
 
 export function unpackSnapshot(s: number[]): Snapshot {
-  const [time, x, z, heading, vx, vz, yawRate, steer, flags, front, rear, left, right, progress, y, vy] = s;
+  const [time, x, z, heading, vx, vz, yawRate, steer, flags, front, rear, left, right, progress, y, vy, upX, upZ] = s;
   return {
     time,
-    car: { x, z, heading, vx, vz, yawRate, steer, nitroActive: (flags & 1) > 0, shield: flags & 16 ? 1 : 0, stun: flags & 32 ? 1 : 0, emp: flags & 64 ? 1 : 0, ghost: flags & 128 ? 1 : 0, y, vy, flip: flags & 256 ? 1 : 0 },
+    car: { x, z, heading, vx, vz, yawRate, steer, nitroActive: (flags & 1) > 0, shield: flags & 16 ? 1 : 0, stun: flags & 32 ? 1 : 0, emp: flags & 64 ? 1 : 0, ghost: flags & 128 ? 1 : 0, y, vy, upX, upY: Math.sqrt(Math.max(0, 1 - upX * upX - upZ * upZ)), upZ, air: (flags & 512) > 0, flip: flags & 256 ? 1 : 0 },
     controls: { braking: (flags & 2) > 0, handbrake: (flags & 4) > 0 },
     offRoad: (flags & 8) > 0,
     damage: { front, rear, left, right },

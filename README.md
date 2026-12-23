@@ -28,7 +28,7 @@ Choose a map on the title screen. Online, the host chooses it in the room. Best 
 
 ## Car Soccer
 
-Two teams of cars push a huge ball into each other's goal for 3 minutes. After a draw, the next goal wins. Each goal is shown again in slow motion; alone, press Space to skip it. Choose it like a map: solo you play against a bot, and online the players split into a blue and an orange team.
+Two teams of cars push a huge ball into each other's goal for 3 minutes. After a draw, the next goal wins. Each goal is shown again in slow motion; alone, press Space to skip it. Cars and the ball roll up the curved edge of the pitch onto the walls: keep your speed above 18 km/h or the car falls off, and press Space to jump off. Choose it like a map: solo you play against a bot, and online the players split into a blue and an orange team.
 
 | Key | Action |
 |---|---|

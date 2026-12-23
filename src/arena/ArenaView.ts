@@ -11,7 +11,7 @@ import { SmokePool } from '../vehicles/SmokePool';
 import type { Ball } from './ball';
 import type { Pad } from './geometry';
 
-const { halfWidth: W, halfLength: L, corner: C, goalHalfWidth: G, goalHeight: H, goalDepth: D, wallHeight: WALL } = arena;
+const { halfWidth: W, halfLength: L, corner: C, goalHalfWidth: G, goalHeight: H, goalDepth: D, wallHeight: WALL, curve: R, curveEnd } = arena;
 const teamAt = (z: number): Team => (z < 0 ? 0 : 1);
 
 /** Draws the stadium, the ball and the nitro pads. */
@@ -29,7 +29,7 @@ export class ArenaView {
   private time = 0;
 
   constructor(scene: Scene, pads: readonly Pad[]) {
-    this.group.add(createPitch(), createWalls(), createGoal(0), createGoal(1), createSurroundings(), this.ball, this.marker);
+    this.group.add(createPitch(), createWalls(), createCurve(), createGoal(0), createGoal(1), createSurroundings(), this.ball, this.marker);
     this.orbs = pads.map((pad) => this.addPad(pad));
     scene.add(this.group);
     this.confetti = { 0: new SmokePool(scene, 90, TEAMS[0].color, 0.8), 1: new SmokePool(scene, 90, TEAMS[1].color, 0.8) };
@@ -163,11 +163,20 @@ function createWalls(): Group {
     const color = TEAMS[teamAt(end)].color;
     const glass: BufferGeometry[] = [];
     const tubes: BufferGeometry[] = [];
+    const grid: number[] = [];
     const wall = ([x0, z0]: [number, number], [x1, z1]: [number, number], bottom: number) => {
       const length = Math.hypot(x1 - x0, z1 - z0);
       const place = (g: BufferGeometry, y: number) => paint(g.rotateY(-Math.atan2(z1 - z0, x1 - x0)).translate((x0 + x1) / 2, y, (z0 + z1) / 2), color);
       glass.push(place(new PlaneGeometry(length, WALL - bottom), (WALL + bottom) / 2));
       tubes.push(place(new BoxGeometry(length, 0.3, 0.3), WALL));
+      // A grid, so drivers can see the wall they are on
+      const from = Math.max(bottom, 1);
+      for (let y = 4; y < WALL; y += 4) if (y > from) grid.push(x0, y, z0, x1, y, z1);
+      const posts = Math.max(1, Math.round(length / 4));
+      for (let i = 0; i < posts; i++) {
+        const [x, z] = [x0 + ((x1 - x0) * i) / posts, z0 + ((z1 - z0) * i) / posts];
+        grid.push(x, from, z, x, WALL, z);
+      }
       if (bottom === 0) tubes.push(place(new BoxGeometry(length, 0.35, 0.2), 0.2));
     };
     for (const side of [-1, 1]) {
@@ -175,10 +184,56 @@ function createWalls(): Group {
       for (let i = 1; i < points.length; i++) wall(points[i - 1], points[i], 0);
     }
     wall([-G, end * L], [G, end * L], H);
+    const lines = new BufferGeometry();
+    lines.setAttribute('position', new BufferAttribute(new Float32Array(grid), 3));
     group.add(
+      new LineSegments(lines, new LineBasicMaterial({ color: new Color(color).lerp(new Color(0xffffff), 0.4), transparent: true, opacity: 0.35, depthWrite: false })),
       new Mesh(merge(glass), new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.13, depthWrite: false, side: DoubleSide })),
       new Mesh(merge(tubes), glowing()),
     );
+  }
+  return group;
+}
+
+const CURVE_STEPS = 8;
+
+/** The curve that lets cars drive from the floor onto the walls. Only visible from inside, so it never blocks the camera. */
+function createCurve(): Group {
+  const group = new Group();
+  for (const end of [-1, 1]) {
+    const position: number[] = [];
+    const colors: number[] = [];
+    const team = new Color(TEAMS[teamAt(end)].color);
+    for (const side of [-1, 1]) {
+      // Foot of the wall, the way back inside, and the radius there
+      const rows = [{ x: side * G, z: end * L, nx: 0, nz: -end, r: 0 }, { x: side * (G + curveEnd), z: end * L, nx: 0, nz: -end, r: R }];
+      for (let i = 0; i <= 12; i++) {
+        const a = (i / 12) * (Math.PI / 2);
+        const [nx, nz] = [-side * Math.sin(a), -end * Math.cos(a)];
+        rows.push({ x: side * (W - C) - nx * C, z: end * (L - C) - nz * C, nx, nz, r: R });
+      }
+      rows.push({ x: side * W, z: 0, nx: -side, nz: 0, r: R });
+      const at = ({ x, z, nx, nz, r }: (typeof rows)[number], k: number) => {
+        const a = (k / CURVE_STEPS) * (Math.PI / 2);
+        const away = r * (1 - Math.sin(a)) + 0.02;
+        return [x + nx * away, r * (1 - Math.cos(a)) + 0.01, z + nz * away];
+      };
+      for (let i = 1; i < rows.length; i++) {
+        for (let k = 0; k < CURVE_STEPS; k++) {
+          const [a, b, c, d] = [at(rows[i - 1], k), at(rows[i], k), at(rows[i], k + 1), at(rows[i - 1], k + 1)];
+          position.push(...(side * end > 0 ? [...a, ...c, ...b, ...a, ...d, ...c] : [...a, ...b, ...c, ...a, ...c, ...d]));
+          const color = new Color(k % 2 ? 0x39404f : 0x414959).lerp(team, 0.1 + 0.3 * (k / CURVE_STEPS));
+          for (let n = 0; n < 6; n++) colors.push(color.r, color.g, color.b);
+        }
+      }
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
+    geometry.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3));
+    geometry.computeVertexNormals();
+    const mesh = new Mesh(geometry, new MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }));
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
   return group;
 }

@@ -38,6 +38,44 @@ export function eachWall(p: Point, r: number, push: (nx: number, ny: number, nz:
   } else if (ax > W - r) push(-sx, 0, 0, ax - (W - r));
 }
 
+/** The wall next to a point: how far away it is, the way back inside, and the radius of the curve at its foot. */
+export interface Curve { away: number; nx: number; nz: number; radius: number }
+
+/** Null in front of and inside the goals. */
+export function curveAt(p: Point): Curve | null {
+  const { halfWidth: W, halfLength: L, corner: C, goalHalfWidth: G, goalHeight: H, curve, curveEnd } = arena;
+  const sx = p.x < 0 ? -1 : 1;
+  const sz = p.z < 0 ? -1 : 1;
+  const ax = Math.abs(p.x);
+  const az = Math.abs(p.z);
+  if (ax < G && p.y < H) return null;
+  const cx = ax - (W - C);
+  const cz = az - (L - C);
+  if (cx > 0 && cz > 0) {
+    const d = Math.hypot(cx, cz);
+    return { away: C - d, nx: (-sx * cx) / d, nz: (-sz * cz) / d, radius: curve };
+  }
+  if (W - ax < L - az) return { away: W - ax, nx: -sx, nz: 0, radius: curve };
+  return { away: L - az, nx: 0, nz: -sz, radius: curve * Math.min(1, Math.max(0, (ax - G) / curveEnd)) };
+}
+
+export interface Surface { distance: number; up: Point }
+
+const FLOOR: Point = { x: 0, y: 1, z: 0 };
+
+/** The floor, curve or wall closest to a point. `distance` is negative behind it. Nothing can drive above the glass. */
+export function surfaceAt(p: Point): Surface {
+  const wall = p.y > arena.wallHeight ? null : curveAt(p);
+  if (!wall) return { distance: p.y, up: FLOOR };
+  const { away, nx, nz, radius } = wall;
+  if (away < radius && p.y < radius) {
+    const [a, b] = [radius - away, radius - p.y];
+    const d = Math.hypot(a, b);
+    return { distance: radius - d, up: { x: (nx * a) / d, y: b / d, z: (nz * a) / d } };
+  }
+  return away < p.y ? { distance: away, up: { x: nx, y: 0, z: nz } } : { distance: p.y, up: FLOOR };
+}
+
 /** The team that scores with the ball here, or null. The whole ball must be over the line. */
 export function scoringTeam(ball: Point, radius: number): Team | null {
   if (Math.abs(ball.z) < arena.halfLength + radius) return null;
