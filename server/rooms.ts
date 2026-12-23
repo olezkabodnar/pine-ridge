@@ -1,10 +1,11 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { BOT_LEVELS, BOT_NAMES, MAX_BOTS, type BotLevel } from '../src/config/bots';
 import { CUP_LENGTHS, DEFAULT_CUP_LENGTH } from '../src/config/cup';
 import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS } from '../src/config/players';
 import { Match } from '../src/arena/Match';
 import { ARENA_ID, type Team } from '../src/config/arena';
 import { findTrack, TRACKS } from '../src/config/track';
-import { isBallEvent, isItemEvent, isPackedSnapshot, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
+import { isBallEvent, isBotStates, isItemEvent, isPackedSnapshot, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
 import { roundPoints } from '../src/race/cup';
 
 /** Letters that are easy to read out: no I, L or O. */
@@ -34,6 +35,18 @@ function cleanName(value: unknown): string {
   return [...name].slice(0, MAX_NAME_LENGTH).join('') || 'Driver';
 }
 
+function freeSlot(room: Room): number {
+  const taken = new Set(room.players.map((p) => p.slot));
+  let slot = 0;
+  while (taken.has(slot)) slot++;
+  return slot;
+}
+
+function smallerTeam(players: readonly PlayerInfo[]): Team {
+  const blue = players.filter((p) => p.team === 0).length;
+  return blue > players.length - blue ? 1 : 0;
+}
+
 /** All rooms on this server. They live in memory and disappear when empty. */
 export class Rooms {
   private readonly rooms = new Map<string, Room>();
@@ -53,10 +66,21 @@ export class Rooms {
     if (!seat) return;
     const { room, player } = seat;
     const isHost = room.hostId === player.id;
+    // The host also speaks for the bots
+    const actor = m.bot === undefined ? player : isHost ? room.players.find((p) => p.bot && p.id === m.bot) : undefined;
+    if (!actor) return;
     if (m.t === 'state' && player.racing && isPackedSnapshot(m.s)) {
       this.sendToOthers(room, player, { t: 'state', id: player.id, s: m.s });
-    } else if (m.t === 'item' && room.items && room.phase === 'racing' && player.racing && isItemEvent(m.e)) {
-      this.sendToOthers(room, player, { t: 'item', id: player.id, e: m.e });
+    } else if (m.t === 'botStates' && isHost && room.phase === 'racing' && isBotStates(m.s)) {
+      const bots = new Set(room.players.filter((p) => p.bot).map((p) => p.id));
+      this.sendToOthers(room, player, { t: 'botStates', s: m.s.filter(([id]) => bots.has(id)) });
+    } else if (m.t === 'bots' && isHost && room.phase !== 'racing' && BOT_LEVELS.includes(m.level as BotLevel)) {
+      if (!Number.isInteger(m.count) || (m.count as number) < 0 || (m.count as number) > MAX_BOTS) return;
+      room.bots = { count: m.count as number, level: m.level as BotLevel };
+      this.syncBots(room);
+      this.broadcastRoom(room);
+    } else if (m.t === 'item' && room.items && room.phase === 'racing' && actor.racing && isItemEvent(m.e)) {
+      this.sendToOthers(room, player, { t: 'item', id: actor.id, e: m.e });
     } else if (m.t === 'track' && isHost && room.phase !== 'racing' && (m.id === ARENA_ID || findTrack(m.id))) {
       room.trackId = m.id as string;
       this.broadcastRoom(room);
@@ -70,15 +94,16 @@ export class Rooms {
       this.broadcastRoom(room);
     } else if (m.t === 'team' && room.phase !== 'racing') {
       player.team = player.team ? 0 : 1;
+      this.syncBots(room);
       this.broadcastRoom(room);
     } else if (m.t === 'items' && isHost && room.phase !== 'racing' && typeof m.on === 'boolean') {
       room.items = m.on;
       this.broadcastRoom(room);
     } else if (m.t === 'start' && isHost && room.phase !== 'racing') this.start(room);
     else if (m.t === 'end' && isHost && room.phase === 'racing') this.endRace(room, 'lobby');
-    else if (m.t === 'finish' && !room.play && room.phase === 'racing' && player.racing && player.finish === null) {
+    else if (m.t === 'finish' && !room.play && room.phase === 'racing' && actor.racing && actor.finish === null) {
       if (typeof m.time !== 'number' || !(m.time > 0 && m.time < 7200)) return;
-      player.finish = m.time;
+      actor.finish = m.time;
       room.timer ??= setTimeout(() => this.endRace(room, 'results'), FINISH_WINDOW_MS);
       if (!this.endIfDone(room)) this.broadcastRoom(room);
     }
@@ -92,12 +117,16 @@ export class Rooms {
     room.clients.delete(player.id);
     room.players = room.players.filter((p) => p !== player);
     if (player.points > 0) room.left.set(player.name, player.points);
-    if (room.players.length === 0) {
+    // Somebody in the race should take over the bots
+    const humans = room.players.filter((p) => !p.bot);
+    const nextHost = humans.find((p) => p.racing) ?? humans[0];
+    if (!nextHost) {
       this.stopTimers(room);
       this.rooms.delete(room.code);
       return;
     }
-    if (room.hostId === player.id) room.hostId = room.players[0].id;
+    if (room.hostId === player.id) room.hostId = nextHost.id;
+    this.syncBots(room);
     if (!this.endIfDone(room)) this.broadcastRoom(room);
   }
 
@@ -106,28 +135,53 @@ export class Rooms {
     let room: Room | undefined;
     if (code === undefined) {
       if (this.rooms.size >= MAX_ROOMS) return client.send({ t: 'error', message: 'The server is full. Try again later.' });
-      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, match: null, cup: { rounds: DEFAULT_CUP_LENGTH, played: 0 }, left: new Map(), items: true, players: [], clients: new Map() };
+      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, match: null, cup: { rounds: DEFAULT_CUP_LENGTH, played: 0 }, bots: { count: 0, level: 'normal' }, left: new Map(), items: true, players: [], clients: new Map() };
       this.rooms.set(room.code, room);
     } else {
       room = this.rooms.get(String(code).trim().toUpperCase());
       if (!room) return client.send({ t: 'error', message: 'No room with that code. Check it with the host.' });
-      if (room.players.length >= MAX_PLAYERS) return client.send({ t: 'error', message: 'That room is full.' });
+      if (room.players.filter((p) => !p.bot).length >= MAX_PLAYERS) return client.send({ t: 'error', message: 'That room is full.' });
     }
-    const taken = new Set(room.players.map((p) => p.slot));
-    let slot = 0;
-    while (taken.has(slot)) slot++;
-    const blue = room.players.filter((p) => p.team === 0).length;
-    const team: Team = blue > room.players.length - blue ? 1 : 0;
+    // Bots make room for real players
+    if (room.players.length >= MAX_PLAYERS) this.removeBot(room);
+    const humans = room.players.filter((p) => !p.bot);
     const cleaned = cleanName(name);
     const points = room.left.get(cleaned) ?? 0;
     room.left.delete(cleaned);
-    const player: PlayerInfo = { id: randomUUID(), name: cleaned, points, gained: 0, slot, racing: false, finish: null, team, goals: 0 };
+    const player: PlayerInfo = { id: randomUUID(), name: cleaned, bot: false, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: smallerTeam(humans), goals: 0 };
     room.hostId ||= player.id;
     room.players.push(player);
+    this.syncBots(room);
     room.clients.set(player.id, client);
     this.seats.set(client, { room, player });
     client.send({ t: 'joined', id: player.id });
     this.broadcastRoom(room);
+  }
+
+  /** Adds or removes bots to match the host's wish and the free seats, and shares them out over the teams. */
+  private syncBots(room: Room): void {
+    if (room.phase === 'racing') return;
+    const humans = room.players.filter((p) => !p.bot);
+    const wanted = Math.min(room.bots.count, MAX_PLAYERS - humans.length);
+    while (room.players.length - humans.length > wanted) this.removeBot(room);
+    while (room.players.length - humans.length < wanted) {
+      const name = BOT_NAMES.find((n) => !room.players.some((p) => p.bot && p.name === n))!;
+      const points = room.left.get(`bot:${name}`) ?? 0;
+      room.players.push({ id: randomUUID(), name, bot: true, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: 0, goals: 0 });
+    }
+    // After a match the teams stay as they were, so the result still makes sense
+    const sorted = [...humans];
+    for (const bot of room.players.filter((p) => p.bot)) {
+      if (room.phase === 'lobby' || !bot.racing) bot.team = smallerTeam(sorted);
+      sorted.push(bot);
+    }
+  }
+
+  private removeBot(room: Room): void {
+    const bot = room.players.filter((p) => p.bot).at(-1);
+    if (!bot) return;
+    room.players = room.players.filter((p) => p !== bot);
+    if (bot.points > 0) room.left.set(`bot:${bot.name}`, bot.points);
   }
 
   private resetCup(room: Room): void {
@@ -151,6 +205,8 @@ export class Rooms {
 
   private start(room: Room): void {
     if (room.cup.played >= room.cup.rounds) this.resetCup(room);
+    for (const p of room.players) p.racing = false;
+    this.syncBots(room);
     room.phase = 'racing';
     for (const p of room.players) Object.assign(p, { racing: true, finish: null, goals: 0, gained: 0 });
     room.match = null;
@@ -192,7 +248,10 @@ export class Rooms {
   }
 
   private endIfDone(room: Room): boolean {
-    if (room.phase !== 'racing' || room.players.some((p) => p.racing && p.finish === null)) return false;
+    if (room.phase !== 'racing') return false;
+    // Bots do not keep a race going on their own
+    const watched = room.players.some((p) => p.racing && !p.bot);
+    if (watched && room.players.some((p) => p.racing && p.finish === null)) return false;
     this.endRace(room, 'results');
     return true;
   }
@@ -202,6 +261,7 @@ export class Rooms {
     this.stopTimers(room);
     room.phase = phase;
     if (phase === 'lobby') for (const p of room.players) Object.assign(p, { racing: false, finish: null });
+    this.syncBots(room);
     this.broadcastRoom(room);
   }
 

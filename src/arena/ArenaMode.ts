@@ -1,6 +1,7 @@
 import type { Vector3 } from 'three';
 import type { GameAudio } from '../audio/GameAudio';
 import { arenaCar, ballConfig, padConfig, REPLAY_TIME, replayConfig, TEAMS, type Team } from '../config/arena';
+import type { BotLevel } from '../config/bots';
 import type { View } from '../core/View';
 import { packSnapshot, unpackSnapshot, type BallEvent, type ClientMessage, type PlayerInfo, type RoomInfo } from '../net/protocol';
 import { RemoteCar } from '../net/RemoteCar';
@@ -42,11 +43,14 @@ interface Online {
 }
 
 interface Other { player: PlayerInfo; remote: RemoteCar; rig: CarRig }
+/** A bot that is simulated here: alone, or as the host of a room. */
+interface LocalBot { team: Team; car: ArenaCar; brain: Bot; previous: CarState; rig: CarRig }
+interface TeamCar { team: Team; state: CarState }
 
 /**
  * The ball game, solo against a bot or online.
  *
- * Every game simulates its own car and the ball. Whoever touched the ball last owns it, and their version
+ * Every game simulates its own car and the ball, and the host's game also the bots. Whoever touched the ball last owns it, and their version
  * replaces everybody else's. The server keeps the clock and the score.
  */
 export class ArenaMode {
@@ -58,7 +62,7 @@ export class ArenaMode {
   private readonly others = new Map<string, Other>();
   private online: Online | null = null;
   private solo = false;
-  private bot: { car: ArenaCar; brain: Bot; previous: CarState } | null = null;
+  private readonly bots = new Map<string, LocalBot>();
   private team: Team = 0;
   private car = new ArenaCar(0, 0);
   private previous: CarState = { ...this.car.state };
@@ -70,6 +74,8 @@ export class ArenaMode {
   private slip = { x: 0, y: 0, z: 0 };
   private seq = 0;
   private owner = ME;
+  /** The local car, own or bot, that touched the ball last. */
+  private toucher = ME;
   private lastTouch: [string | null, string | null] = [null, null];
   private goalFor = 0;
   private goalReported = false;
@@ -118,11 +124,8 @@ export class ArenaMode {
     this.stop();
     this.solo = true;
     this.team = 0;
-    this.bot = { car: new ArenaCar(1, 0), brain: new Bot(1), previous: new ArenaCar(1, 0).state };
     this.useRig(this.rigFor(0, 0));
-    const rig = this.rigFor(1, 0);
-    rig.setName('Bot');
-    rig.show();
+    this.addBot(BOT, 1, 'normal', new ArenaCar(1, 0), this.rigFor(1, 0), 'Bot');
     this.begin(new Match());
   }
 
@@ -134,21 +137,41 @@ export class ArenaMode {
     const match = new Match();
     if (room.match) match.sync(room.match);
     for (const player of room.players) {
-      if (player.id === me.id) continue;
+      if (player.id === me.id || !player.racing) continue;
       const rig = this.rigFor(player.team, player.slot);
       rig.setName(player.name);
       rig.show();
       this.others.set(player.id, { player, rig, remote: new RemoteCar(this.kickoffCar(room, player).state) });
     }
+    this.takeOverBots();
     this.begin(match);
+  }
+
+  private addBot(id: string, team: Team, level: BotLevel, car: ArenaCar, rig: CarRig, name: string): void {
+    rig.setName(name);
+    rig.show();
+    this.bots.set(id, { team, car, rig, brain: new Bot(team, level), previous: { ...car.state } });
+  }
+
+  /** The host simulates the bots. If the host leaves, the next one goes on from where they are. */
+  private takeOverBots(): void {
+    const { online } = this;
+    if (!online || online.room.hostId !== online.me.id) return;
+    for (const [id, { player, remote, rig }] of this.others) {
+      if (!player.bot) continue;
+      const car = new ArenaCar(player.team, 0);
+      Object.assign(car.state, remote.sample(performance.now()));
+      this.others.delete(id);
+      this.addBot(id, player.team, online.room.bots.level, car, rig, player.name);
+    }
   }
 
   /** Ends the match, but keeps showing the stadium. */
   stop(): void {
     for (const other of this.others.values()) other.rig.hide();
     this.others.clear();
-    if (this.bot) this.rigFor(1, 0).hide();
-    this.bot = null;
+    for (const bot of this.bots.values()) bot.rig.hide();
+    this.bots.clear();
     this.online = null;
     this.solo = false;
     this.match = new Match();
@@ -171,6 +194,12 @@ export class ArenaMode {
         this.others.delete(id);
       }
     }
+    for (const [id, bot] of this.bots) {
+      if (room.players.some((p) => p.id === id)) continue;
+      bot.rig.hide();
+      this.bots.delete(id);
+    }
+    this.takeOverBots();
     // Somebody must look after the ball
     if (!room.players.some((p) => p.id === this.owner)) this.owner = room.hostId;
   }
@@ -189,8 +218,8 @@ export class ArenaMode {
     if (e.seq < this.seq || (e.seq === this.seq && id > this.owner)) return;
     this.seq = e.seq;
     this.owner = id;
-    const player = this.others.get(id)?.player;
-    if (player) this.lastTouch[player.team] = id;
+    const player = this.online.room.players.find((p) => p.id === (e.by ?? id));
+    if (player) this.lastTouch[player.team] = player.id;
     const [x, y, z, vx, vy, vz] = e.s;
     const { ball, slip } = this;
     for (const [axis, value] of [['x', x], ['y', y], ['z', z]] as const) slip[axis] += ball[axis] - value;
@@ -221,12 +250,11 @@ export class ArenaMode {
       if (online) this.match.follow(dt);
       else this.match.step(dt);
       this.announce();
-      const solid = [...this.others.values()].filter((o) => !o.remote.isStale(now)).map((o) => o.remote.sample(now));
-      if (this.bot) solid.push(this.bot.car.state);
+      const remotes = [...this.others.values()].filter((o) => !o.remote.isStale(now)).map((o) => ({ team: o.player.team, state: o.remote.sample(now) }));
       this.accumulator += dt;
       while (this.accumulator >= STEP) {
         this.accumulator -= STEP;
-        this.step(controls, solid);
+        this.step(controls, remotes);
       }
       if (online) this.sendUpdates(online, controls, dt);
       if (this.match.finished && this.solo) {
@@ -246,10 +274,8 @@ export class ArenaMode {
     } else if (screen !== 'paused' || online) {
       const blend = this.accumulator / STEP;
       sliding = this.rig.update({ previous: this.previous, current: state, blend, controls, damage: NO_DAMAGE, offRoad: false }, eye, dt);
-      if (this.bot) {
-        this.rigFor(1, 0).update(
-          { previous: this.bot.previous, current: this.bot.car.state, blend, controls: noArenaControls(), damage: NO_DAMAGE, offRoad: false }, eye, dt,
-        );
+      for (const { rig, previous, car } of this.bots.values()) {
+        rig.update({ previous, current: car.state, blend, controls: noArenaControls(), damage: NO_DAMAGE, offRoad: false }, eye, dt);
       }
       for (const { remote, rig } of this.others.values()) {
         const current = remote.sample(now);
@@ -282,7 +308,7 @@ export class ArenaMode {
     if (phase !== 'play' && phase !== 'goal') return;
     const drawn = (state: CarState, { pose }: CarRig): CarState => ({ ...state, x: pose.x, y: pose.y, z: pose.z, heading: pose.heading });
     const cars: Record<string, CarState> = { [ME]: drawn(this.car.state, this.rig) };
-    if (this.bot) cars[BOT] = drawn(this.bot.car.state, this.rigFor(1, 0));
+    for (const [id, { car, rig }] of this.bots) cars[id] = drawn(car.state, rig);
     for (const [id, { remote, rig }] of this.others) cars[id] = drawn(remote.sample(now), rig);
     this.replay.record({ time: this.time, ball, cars });
   }
@@ -337,28 +363,32 @@ export class ArenaMode {
 
   private shownRigs(): Map<string, CarRig> {
     const rigs = new Map([[ME, this.rig]]);
-    if (this.bot) rigs.set(BOT, this.rigFor(1, 0));
+    for (const [id, { rig }] of this.bots) rigs.set(id, rig);
     for (const [id, { rig }] of this.others) rigs.set(id, rig);
     return rigs;
   }
 
-  private step(controls: ArenaControls, others: CarState[]): void {
+  private step(controls: ArenaControls, remotes: TeamCar[]): void {
     const { phase } = this.match.info;
     this.previous = { ...this.car.state };
     this.previousBall = { ...this.ball };
-    if (this.bot) this.bot.previous = { ...this.bot.car.state };
+    for (const bot of this.bots.values()) bot.previous = { ...bot.car.state };
     if (phase === 'countdown') return;
 
-    const impact = this.car.step(controls, others, STEP);
+    const cars: TeamCar[] = [{ team: this.team, state: this.car.state }, ...remotes];
+    for (const { team, car } of this.bots.values()) cars.push({ team, state: car.state });
+    const except = (state: CarState) => cars.filter((c) => c.state !== state);
+    const impact = this.car.step(controls, except(this.car.state).map((c) => c.state), STEP);
     if (impact > 5) {
       this.audio.hit(impact * 0.5);
       this.camera.hit(impact);
     }
     for (const pad of this.pads) pad.returnsIn = Math.max(0, pad.returnsIn - STEP);
     this.collect(this.car.state, true);
-    if (this.bot) {
-      const { car, brain } = this.bot;
-      car.step(phase === 'play' ? brain.think(car.state, this.ball, this.pads, STEP) : noArenaControls(), [this.car.state], STEP);
+    for (const { team, car, brain } of this.bots.values()) {
+      const near = except(car.state);
+      const mates = near.filter((c) => c.team === team).map((c) => c.state);
+      car.step(phase === 'play' ? brain.think(car.state, this.ball, this.pads, STEP, mates) : noArenaControls(), near.map((c) => c.state), STEP);
       this.collect(car.state, false);
     }
     if (phase !== 'play') return;
@@ -366,23 +396,28 @@ export class ArenaMode {
     const bounce = stepBall(this.ball, STEP);
     if (bounce > 6) this.audio.hit(bounce * 0.12);
     const hit = hitBall(this.ball, this.car.state);
-    if (hit !== null) this.touched(hit);
-    if (this.bot) {
-      const theirs = hitBall(this.ball, this.bot.car.state);
-      if (theirs !== null) this.lastTouch[1] = BOT;
-      if (theirs && theirs > 3) this.audio.hit(theirs * 0.25);
+    if (hit !== null) {
+      if (hit > 2) {
+        this.audio.hit(hit * 0.35);
+        this.audio.beep(150 + hit * 4, 0.12);
+      }
+      this.touched(this.online?.me.id ?? ME, this.team, hit);
+    }
+    for (const [id, bot] of this.bots) {
+      const theirs = hitBall(this.ball, bot.car.state);
+      if (theirs === null) continue;
+      if (theirs > 3) this.audio.hit(theirs * 0.25);
+      this.touched(id, bot.team, theirs);
     }
     this.checkGoal();
   }
 
-  private touched(hit: number): void {
-    if (hit > 2) {
-      this.audio.hit(hit * 0.35);
-      this.audio.beep(150 + hit * 4, 0.12);
-    }
-    const me = this.online?.me.id ?? ME;
-    this.lastTouch[this.team] = me;
+  /** `id` is the own car or a bot that is simulated here. */
+  private touched(id: string, team: Team, hit: number): void {
+    this.lastTouch[team] = id;
+    this.toucher = id;
     if (!this.online) return;
+    const me = this.online.me.id;
     if (this.owner !== me) {
       this.owner = me;
       this.seq++;
@@ -414,8 +449,7 @@ export class ArenaMode {
       if (Math.hypot(pad.x - car.x, pad.z - car.z) > (pad.big ? padConfig.bigRadius : padConfig.smallRadius)) return;
       this.usePad(pad);
       car.nitro = Math.min(1, car.nitro + (pad.big ? padConfig.bigAmount : padConfig.smallAmount));
-      if (!mine) return;
-      this.audio.beep(pad.big ? 900 : 700, 0.1);
+      if (mine) this.audio.beep(pad.big ? 900 : 700, 0.1);
       if (this.online) this.hooks.send({ t: 'ball', e: { k: 'pad', round: this.match.info.round, i } });
     });
   }
@@ -434,6 +468,12 @@ export class ArenaMode {
         controls: { braking: controls.brake > 0, handbrake: controls.handbrake },
       });
       this.hooks.send({ t: 'state', s });
+      if (this.bots.size > 0) {
+        const states = [...this.bots].map(([id, { car }]): [string, number[]] => [id, packSnapshot({
+          time: now, car: car.state, offRoad: false, damage: NO_DAMAGE, progress: 0, controls: { braking: false, handbrake: false },
+        })]);
+        this.hooks.send({ t: 'botStates', s: states });
+      }
     }
     online.ballIn -= dt;
     if (this.owner !== online.me.id || this.match.info.phase !== 'play') return;
@@ -442,7 +482,7 @@ export class ArenaMode {
     online.lastBallAt = now;
     const { x, y, z, vx, vy, vz } = this.ball;
     const s = [x, y, z, vx, vy, vz].map((v) => Number(v.toFixed(2)));
-    this.hooks.send({ t: 'ball', e: { k: 'ball', round: this.match.info.round, seq: this.seq, s } });
+    this.hooks.send({ t: 'ball', e: { k: 'ball', round: this.match.info.round, seq: this.seq, s, ...(this.bots.has(this.toucher) ? { by: this.toucher } : {}) } });
   }
 
   /** Messages, sounds and resets when the match moves on. */
@@ -505,9 +545,11 @@ export class ArenaMode {
     this.shown = { round: this.match.info.round, phase: this.match.info.phase === 'countdown' ? 'countdown' : '', count: 0 };
     this.car = online ? this.kickoffCar(online.room, online.me) : new ArenaCar(this.team, 0);
     this.previous = { ...this.car.state };
-    if (this.bot) {
-      this.bot.car = new ArenaCar(1, 0);
-      this.bot.previous = { ...this.bot.car.state };
+    for (const [id, bot] of this.bots) {
+      const player = online?.room.players.find((p) => p.id === id);
+      bot.car = online && player ? this.kickoffCar(online.room, player) : new ArenaCar(bot.team, 0);
+      bot.previous = { ...bot.car.state };
+      bot.rig.clear();
     }
     this.ball = createBall();
     this.previousBall = { ...this.ball };
@@ -515,6 +557,7 @@ export class ArenaMode {
     this.seq = 0;
     this.owner = online ? online.room.hostId : ME;
     this.lastTouch = [null, null];
+    this.toucher = this.owner;
     this.goalFor = 0;
     this.goalReported = false;
     this.replay.clear();

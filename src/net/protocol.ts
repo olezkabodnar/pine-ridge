@@ -1,4 +1,5 @@
 import type { MatchInfo } from '../arena/Match';
+import { MAX_BOTS, type BotLevel } from '../config/bots';
 import type { Team } from '../config/arena';
 import type { CarState, Controls } from '../physics/carPhysics';
 import type { ItemEvent } from '../items/ItemField';
@@ -9,6 +10,8 @@ import type { Damage } from '../physics/damage';
 export interface PlayerInfo {
   id: string;
   name: string;
+  /** Bots are driven by the host's game. */
+  bot: boolean;
   /** Seat in the room: decides colour and grid position. */
   slot: number;
   /** False for someone who joined during a race and is waiting for the next one. */
@@ -34,14 +37,20 @@ export interface RoomInfo {
   match: MatchInfo | null;
   /** The championship: how many rounds it has, 0 if it is off, and how many are done. */
   cup: { rounds: number; played: number };
+  /** Bots the host asked for. There are fewer while real players need the seats. */
+  bots: { count: number; level: BotLevel };
   /** Whether item boxes are on. */
   items: boolean;
   players: PlayerInfo[];
 }
 
+/** Player id and packed snapshot of each bot. */
+export type BotStates = [id: string, packed: number[]][];
+
 export type BallEvent =
-  /** Position and velocity of the ball. The player with the highest `seq`, who touched it last, is right. */
-  | { k: 'ball'; round: number; seq: number; s: number[] }
+  /** Position and velocity of the ball. The player with the highest `seq`, who touched it last, is right.
+   *  `by` names the bot that touched it, if it was one of the sender's bots. */
+  | { k: 'ball'; round: number; seq: number; s: number[]; by?: string }
   /** A nitro pad was used. */
   | { k: 'pad'; round: number; i: number };
 
@@ -54,8 +63,12 @@ export type ClientMessage =
   | { t: 'track'; id: string }
   /** The host turns item boxes on or off. */
   | { t: 'items'; on: boolean }
-  | { t: 'finish'; time: number }
-  | { t: 'item'; e: ItemEvent }
+  /** The host sets `bot` to speak for one of the bots. */
+  | { t: 'finish'; time: number; bot?: string }
+  | { t: 'item'; e: ItemEvent; bot?: string }
+  | { t: 'bots'; count: number; level: BotLevel }
+  /** Where the bots are. Only from the host. */
+  | { t: 'botStates'; s: BotStates }
   /** The host sets the length of the championship. */
   | { t: 'cup'; rounds: number }
   /** Moves this player to the other team. */
@@ -70,6 +83,7 @@ export type ServerMessage =
   | { t: 'room'; room: RoomInfo }
   | { t: 'start' }
   | { t: 'state'; id: string; s: number[] }
+  | { t: 'botStates'; s: BotStates }
   | { t: 'item'; id: string; e: ItemEvent }
   | { t: 'ball'; id: string; e: BallEvent }
   | { t: 'error'; message: string };
@@ -105,6 +119,10 @@ export function isPackedSnapshot(s: unknown): s is number[] {
   return Array.isArray(s) && s.length === LENGTH && s.every((v) => typeof v === 'number' && Number.isFinite(v));
 }
 
+export function isBotStates(s: unknown): s is BotStates {
+  return Array.isArray(s) && s.length <= MAX_BOTS && s.every((b) => Array.isArray(b) && b.length === 2 && typeof b[0] === 'string' && isPackedSnapshot(b[1]));
+}
+
 const isId = (v: unknown) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
 
 export function isItemEvent(value: unknown): value is ItemEvent {
@@ -124,7 +142,7 @@ export function isBallEvent(value: unknown): value is BallEvent {
   const e = value as Record<string, unknown>;
   if (!isCount(e.round)) return false;
   if (e.k === 'pad') return isCount(e.i) && (e.i as number) < 100;
-  return e.k === 'ball' && isCount(e.seq) && Array.isArray(e.s) && e.s.length === 6 && e.s.every((v) => typeof v === 'number' && Number.isFinite(v));
+  return e.k === 'ball' && isCount(e.seq) && (e.by === undefined || isId(e.by)) && Array.isArray(e.s) && e.s.length === 6 && e.s.every((v) => typeof v === 'number' && Number.isFinite(v));
 }
 
 export function unpackSnapshot(s: number[]): Snapshot {

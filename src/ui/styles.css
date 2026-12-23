@@ -117,6 +117,11 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .title-menu h1 { font-size: 54px; }
 .title-menu button { margin-top: 16px; padding-block: 12px; }
 .title-menu .keys { margin-top: 12px; gap: 6px 14px; font-size: 15px; }
+/* Players next to the settings, so both fit on a small screen */
+@media (min-width: 1000px) {
+  .lobby-menu { width: 900px; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+}
 /* Always reachable, however long the player list is */
 .lobby-menu .actions { position: sticky; bottom: -24px; margin: 14px -4px -24px; padding: 2px 4px 24px; background: var(--cream); }
 .lobby-menu .actions button { margin-top: 10px; }
@@ -182,7 +187,10 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .players strong { min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
 .menu .cup { font-size: 16px; font-weight: 700; color: #8f3d12; }
 .menu h2.champion { font-size: 30px; line-height: 1.1; padding: 10px 14px; margin: 0 -8px; background: #ecb73c; border-radius: 6px; overflow-wrap: anywhere; }
-.options { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; }
+.pair { display: flex; gap: 10px; }
+.menu .pair button { flex: 1; justify-content: center; padding-inline: 8px; font-size: 19px; }
+.options { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
+.options label.check { margin-top: 12px; }
 .menu select { padding: 5px 8px; font: inherit; font-size: 17px; color: var(--ink); background: #fffaf0; border: 2px solid #b9ad95; border-radius: 6px; }
 .menu select:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
 .invite { display: flex; align-items: flex-end; gap: 8px; }

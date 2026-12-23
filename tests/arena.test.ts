@@ -6,7 +6,7 @@ import { Bot } from '../src/arena/bot';
 import { createPads, kickoffPlace, scoringTeam } from '../src/arena/geometry';
 import { Match } from '../src/arena/Match';
 import { Replay } from '../src/arena/Replay';
-import { arena, ARENA_ID, ballConfig, matchConfig, replayConfig } from '../src/config/arena';
+import { arena, ARENA_ID, ballConfig, matchConfig, replayConfig, padConfig } from '../src/config/arena';
 import { createRandom } from '../src/core/math';
 import { isBallEvent, type RoomInfo, type ServerMessage } from '../src/net/protocol';
 
@@ -272,4 +272,44 @@ describe('online', () => {
     expect(isBallEvent({ k: 'pad', round: 1, i: 4 })).toBe(true);
     for (const bad of [null, { k: 'pad', round: 1, i: -1 }, { ...e, round: 'x' }, { ...e, s: [0, 0, 0, 0, 0, NaN] }]) expect(isBallEvent(bad)).toBe(false);
   });
+});
+
+it.each([['hard', 'normal'], ['normal', 'easy']] as const)('%s bots beat %s bots', { timeout: 30_000 }, (better, worse) => {
+  let seed = 1;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  const score = { [better]: 0, [worse]: 0 };
+  // Both take each side
+  for (const levels of [[better, worse], [worse, better]] as const) {
+    const teams = [0, 0, 1, 1] as const;
+    let cars: ArenaCar[] = [];
+    let ball = createBall();
+    const pads = createPads();
+    const bots = teams.map((t) => new Bot(t, levels[t]));
+    const kickOff = () => {
+      cars = teams.map((t, i) => new ArenaCar(t, i % 2));
+      for (const { state } of cars) state.x += random() * 2;
+      ball = { ...createBall(), x: random(), z: random() };
+    };
+    kickOff();
+    for (let i = 0; i < 600 / DT; i++) {
+      cars.forEach((car, n) => {
+        const others = cars.filter((c) => c !== car).map((c) => c.state);
+        const mates = cars.filter((c, k) => c !== car && teams[k] === teams[n]).map((c) => c.state);
+        car.step(bots[n].think(car.state, ball, pads, DT, mates), others, DT);
+        for (const pad of pads) {
+          if (pad.returnsIn > 0 || Math.hypot(pad.x - car.state.x, pad.z - car.state.z) > padConfig.smallRadius) continue;
+          pad.returnsIn = pad.big ? padConfig.bigReturn : padConfig.smallReturn;
+          car.state.nitro = Math.min(1, car.state.nitro + (pad.big ? padConfig.bigAmount : padConfig.smallAmount));
+        }
+      });
+      for (const pad of pads) pad.returnsIn = Math.max(0, pad.returnsIn - DT);
+      stepBall(ball, DT);
+      for (const car of cars) hitBall(ball, car.state);
+      const team = scoringTeam(ball, ballConfig.radius);
+      if (team === null) continue;
+      score[levels[team]]++;
+      kickOff();
+    }
+  }
+  expect(score[better]).toBeGreaterThan(score[worse] * 1.2);
 });

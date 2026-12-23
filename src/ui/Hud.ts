@@ -64,10 +64,13 @@ const template = `
   <section class="menu title-menu">
     <h1 data-id="trackName"></h1>
     <p class="race-only">Time trial. <span data-id="titleBest"></span></p>
-    <p class="arena-only">Drive the ball into the orange goal. Alone, you play against a bot.</p>
+    <p class="arena-only">Drive the ball into the orange goal. The button below starts a match against one bot.</p>
     <div data-id="tracks"></div>
     <button data-id="start">Start driving <kbd>Enter</kbd></button>
-    <button data-id="online" class="quiet">Play online with friends</button>
+    <div class="pair">
+      <button data-id="bots" class="quiet">Play with bots</button>
+      <button data-id="online" class="quiet">Play with friends</button>
+    </div>
     <p class="hint race-only">Crashes damage the car. To repair it, slow down in the blue pit box on the right, just after the start line.</p>
     <p class="hint arena-only">Press <kbd>Space</kbd> again in the air to jump higher, or hold a direction to flip. Use nitro in the air to fly. Drive over the yellow pads for more nitro.</p>
     <ul class="keys arena-only">
@@ -108,7 +111,7 @@ export class Hud {
 
   constructor(
     private readonly root: HTMLElement,
-    actions: { pickTrack(id: string): void; start(): void; online(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
+    actions: { pickTrack(id: string): void; start(): void; online(): void; bots(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
   ) {
     root.innerHTML = template;
     root.querySelectorAll<HTMLElement>('[data-id]').forEach((e) => (this.el[e.dataset.id!] = e));
@@ -116,7 +119,7 @@ export class Hud {
     this.picker = new TrackPicker(actions.pickTrack);
     this.el.tracks.replaceWith(this.picker.element);
     // Blur after a click, so Space and Enter do not press the button again while driving.
-    for (const name of ['start', 'online', 'resume', 'restart', 'endRace', 'leave'] as const) {
+    for (const name of ['start', 'online', 'bots', 'resume', 'restart', 'endRace', 'leave'] as const) {
       this.el[name].addEventListener('click', () => {
         this.el[name].blur();
         actions[name]();

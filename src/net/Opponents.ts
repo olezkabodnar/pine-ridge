@@ -62,9 +62,9 @@ export class Opponents {
   }
 
   /** Cars that can be bumped into. Finished and disconnected ones can be driven through. */
-  solid(now: number): CarState[] {
+  solid(now: number, except?: ReadonlySet<string>): CarState[] {
     return [...this.cars.values()]
-      .filter((c) => c.player.finish === null && !c.remote.isStale(now))
+      .filter((c) => !except?.has(c.player.id) && c.player.finish === null && !c.remote.isStale(now))
       .map((c) => c.remote.sample(now));
   }
 
@@ -76,6 +76,12 @@ export class Opponents {
       car.rig.update({ previous: current, current, blend: 1, controls, damage: car.damage, offRoad: latest?.offRoad ?? false }, eye, dt);
       car.shown = current;
     }
+  }
+
+  /** Everything needed to go on driving this car here. */
+  handOver(id: string, now: number): { car: CarState; damage: Damage; progress: number } | null {
+    const car = this.cars.get(id);
+    return car?.remote.latest ? { car: { ...car.remote.sample(now) }, damage: car.damage, progress: car.remote.latest.progress } : null;
   }
 
   list(): { player: PlayerInfo; progress: number; x: number; z: number }[] {

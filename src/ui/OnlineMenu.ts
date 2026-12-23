@@ -1,3 +1,4 @@
+import { BOT_LEVELS, MAX_BOTS, type BotLevel } from '../config/bots';
 import { CUP_LENGTHS } from '../config/cup';
 import { cssColor, MAX_NAME_LENGTH } from '../config/players';
 import { ARENA_ID, ARENA_NAME, TEAMS } from '../config/arena';
@@ -25,20 +26,28 @@ const template = `
     <h2 data-id="title"></h2>
     <p data-id="status" role="status"></p>
     <p class="cup" data-id="cupInfo"></p>
+    <div class="sides">
     <ol class="players" data-id="players"></ol>
-    <div class="invite">
-      <label>Invite link <input data-id="link" readonly /></label>
-      <button data-id="copy" class="quiet">Copy</button>
-    </div>
-    <p class="hint" data-id="localHint">This link only works on this computer. Friends need the address where the game is hosted.</p>
+    <div>
     <div data-id="tracks"></div>
     <div class="options">
+      <label class="check" data-id="botsLabel">Bots
+        <select data-id="bots">${Array.from({ length: MAX_BOTS + 1 }, (_, n) => `<option value="${n}">${n || 'Off'}</option>`).join('')}</select>
+        <select data-id="botLevel" aria-label="Bot difficulty">${BOT_LEVELS.map((l) => `<option value="${l}">${l[0].toUpperCase()}${l.slice(1)}</option>`).join('')}</select>
+      </label>
       <label class="check" data-id="cupLabel">Championship
         <select data-id="cup">${CUP_LENGTHS.map((n) => `<option value="${n}">${n ? `${n} rounds` : 'Off'}</option>`).join('')}</select>
       </label>
       <label class="check" data-id="itemsLabel"><input type="checkbox" data-id="items" /> Item boxes</label>
     </div>
     <p class="hint" data-id="itemsHint">Yellow gives one item. Blue fills both slots. Red gives a strong item, but may blow up. Use items with <kbd>E</kbd> and <kbd>Q</kbd>.</p>
+    <div class="invite">
+      <label>Invite link <input data-id="link" readonly /></label>
+      <button data-id="copy" class="quiet">Copy</button>
+    </div>
+    <p class="hint" data-id="localHint">This link only works on this computer. Friends need the address where the game is hosted.</p>
+    </div>
+    </div>
     <div class="actions">
       <button data-id="startRace">Start race</button>
       <button data-id="team" class="quiet">Change team</button>
@@ -52,6 +61,7 @@ export interface OnlineActions {
   setTrack(id: string): void;
   setItems(on: boolean): void;
   setCup(rounds: number): void;
+  setBots(count: number, level: BotLevel): void;
   startRace(): void;
   changeTeam(): void;
   leave(): void;
@@ -93,12 +103,19 @@ export class OnlineMenu {
     this.el.team.addEventListener('click', actions.changeTeam);
     this.items = this.el.items as HTMLInputElement;
     this.items.addEventListener('change', () => actions.setItems(this.items.checked));
+    const [bots, level] = [this.el.bots, this.el.botLevel] as HTMLSelectElement[];
+    for (const select of [bots, level]) select.addEventListener('change', () => actions.setBots(Number(bots.value), level.value as BotLevel));
     this.el.cup.addEventListener('change', () => actions.setCup(Number((this.el.cup as HTMLSelectElement).value)));
     this.picker = new TrackPicker(actions.setTrack);
     this.el.tracks.replaceWith(this.picker.element);
     this.el.leaveRoom.addEventListener('click', actions.leave);
     this.el.copy.addEventListener('click', () => void this.copyLink());
     this.el.localHint.hidden = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  }
+
+  /** The name used last time. */
+  get playerName(): string {
+    return this.name.value.trim() || 'Driver';
   }
 
   /** Prepares the join screen. */
@@ -160,7 +177,10 @@ export class OnlineMenu {
     this.el.cupInfo.textContent = cupOver
       ? 'Championship over. The next start begins a new one.'
       : room.phase === 'results' ? `Championship: ${cup.played} of ${cup.rounds} rounds done` : `Championship: round ${cup.played + 1} of ${cup.rounds}`;
-    this.el.cupLabel.hidden = !isHost || room.phase === 'racing';
+    this.el.botsLabel.hidden = this.el.cupLabel.hidden = !isHost || room.phase === 'racing';
+    (this.el.bots as HTMLSelectElement).value = String(room.bots.count);
+    (this.el.botLevel as HTMLSelectElement).value = room.bots.level;
+    this.el.botLevel.hidden = room.bots.count === 0;
     (this.el.cup as HTMLSelectElement).value = String(cup.rounds);
 
     const showResults = room.phase !== 'lobby';
@@ -184,7 +204,7 @@ export class OnlineMenu {
           if (wasBallGame) detail = `${p.goals} ${p.goals === 1 ? 'goal' : 'goals'}`;
           else detail = p.finish !== null ? formatTime(p.finish) : room.phase === 'racing' ? 'Racing' : 'Did not finish';
         }
-        row.append(swatch, cell('span', p.name + (p.id === me.id ? ' (you)' : '')), cell('b', detail));
+        row.append(swatch, cell('span', p.name + (p.id === me.id ? ' (you)' : p.bot ? ` (${room.bots.level} bot)` : '')), cell('b', detail));
         if (cup.rounds > 0 && (cup.played > 0 || p.points > 0)) {
           row.append(cell('em', room.phase === 'results' && p.gained > 0 ? `+${p.gained}` : ''), cell('strong', `${p.points} pts`));
         }

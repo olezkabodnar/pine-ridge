@@ -46,6 +46,7 @@ export class RoomClient {
     if (m.t === 'joined') this.myId = m.id;
     else if (m.t === 'error') this.end(m.message);
     else if (m.t === 'state') this.events.onState(m.id, m.s);
+    else if (m.t === 'botStates') for (const [id, packed] of m.s) this.events.onState(id, packed);
     else if (m.t === 'item') this.events.onItem(m.id, m.e);
     else if (m.t === 'ball') this.events.onBall(m.id, m.e);
     else {

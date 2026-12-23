@@ -56,6 +56,12 @@ The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each p
 
 Choose **Play online with friends**, then create a room and share its link or 4-letter code. The host picks the map and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
 
+### Bots
+
+In a room, the host chooses how many bots join (up to 7, or off) and how good they are: easy, normal or hard. They race, use items, score points and play Car Soccer, where they are shared out over the teams. **Play with bots** on the title screen opens a room with three of them. Real players always get a seat: a bot leaves when the room is full.
+
+The host's game drives the bots, so they stop while the host's tab is hidden. If the host leaves, the next host's game takes over.
+
 ### Championship
 
 Points carry over between the races and Car Soccer matches of a room. The host sets the length: 3, 5 or 10 rounds, or off. After the last round the winner is shown, and the next start begins a new championship.
@@ -141,6 +147,7 @@ tests/            Unit tests, including an autopilot that drives full laps
 ## Tuning
 
 - **Handling:** `src/config/car.ts`. For more drift, lower `grip` or `handbrakeGrip`; for tighter corners, raise `maxLateralAccel`. Nitro strength, duration and refill times are there too.
+- **Bots:** `src/config/bots.ts` sets what each level can do.
 - **Championship:** `src/config/cup.ts` sets the points and lengths.
 - **Damage:** `src/config/damage.ts` sets how hard a hit must be and how much performance it costs, when parts fall off and how fast the pits repair.
 - **Items:** `src/config/items.ts` sets the rows of boxes, the odds, and how strong each item is.

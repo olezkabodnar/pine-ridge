@@ -2,6 +2,7 @@ import type { ArenaControls } from '../arena/ArenaCar';
 import { ArenaMode } from '../arena/ArenaMode';
 import { GameAudio } from '../audio/GameAudio';
 import { ChaseCamera } from '../camera/ChaseCamera';
+import { QUICK_BOTS } from '../config/bots';
 import { ARENA_ID } from '../config/arena';
 import { cssColor, PLAYER_COLORS } from '../config/players';
 import { findTrack, TRACKS } from '../config/track';
@@ -16,6 +17,7 @@ import { localVelocity, noControls, type CarState, type Controls } from '../phys
 import { addImpact, isDamaged, noDamage, type Damage } from '../physics/damage';
 import { loadTrackChoice, saveTrackChoice } from '../race/trackChoice';
 import { loadBestLap, saveBestLap } from '../race/bestLapStore';
+import { RaceBots } from '../race/RaceBots';
 import { CarSimulation, gridPlace, STEP, type PitStatus } from '../race/Simulation';
 import { rank } from '../race/standings';
 import { COUNTDOWN, TimeTrial, type RaceEvent } from '../race/TimeTrial';
@@ -70,6 +72,10 @@ export class Game {
   private readonly menu: OnlineMenu;
   private room: RoomClient | null = null;
   private online: OnlineRace | null = null;
+  /** The bots of an online race, if this player is the host. */
+  private bots: RaceBots | null = null;
+  /** Set the room up for a race against bots as soon as it exists. */
+  private wantsBots = false;
   private screen: Screen = 'title';
   private previous: CarState;
   private shownDamage: Damage | null = null;
@@ -94,6 +100,7 @@ export class Game {
       },
       start: () => this.onAction('start'),
       online: () => this.openOnline(),
+      bots: () => this.playWithBots(),
       resume: () => this.onAction('pause'),
       restart: () => this.onAction('restart'),
       endRace: () => this.room?.send({ t: 'end' }),
@@ -103,6 +110,7 @@ export class Game {
       join: (name, code) => this.joinRoom(name, code),
       back: () => this.leaveRoom(),
       setTrack: (id) => this.room?.send({ t: 'track', id }),
+      setBots: (count, level) => this.room?.send({ t: 'bots', count, level }),
       setCup: (rounds) => this.room?.send({ t: 'cup', rounds }),
       setItems: (on) => this.room?.send({ t: 'items', on }),
       startRace: () => this.room?.send({ t: 'start' }),
@@ -181,13 +189,23 @@ export class Game {
     this.menu.open(code, problem);
   }
 
+  /** Opens a room with bots. Friends can still join it. */
+  private playWithBots(): void {
+    this.openOnline('');
+    this.wantsBots = true;
+    this.joinRoom(this.menu.playerName, undefined);
+  }
+
   private joinRoom(name: string, code: string | undefined): void {
     this.room = new RoomClient(name, code, {
       onRoom: (room, me) => this.onRoom(room, me),
       onStart: (room, me) => this.beginOnline(room, me),
       onState: (id, packed) => (this.arena.isOnline ? this.arena.receiveState(id, packed, performance.now()) : this.opponents.receive(id, packed, performance.now())),
       onBall: (id, event) => this.arena.receiveBall(id, event),
-      onItem: (id, event) => this.onItemEvent(id, event),
+      onItem: (id, event) => {
+        this.onItemEvent(id, event);
+        this.bots?.receive(event, id);
+      },
       onEnd: (reason) => {
         this.leaveRoom();
         this.openOnline(code, reason);
@@ -200,6 +218,11 @@ export class Game {
       this.useSlot(me.slot);
       this.setScreen('lobby');
       history.replaceState(null, '', `?room=${room.code}`);
+      if (this.wantsBots && room.hostId === me.id) {
+        this.room?.send({ t: 'track', id: loadTrackChoice() });
+        this.room?.send({ t: 'bots', ...QUICK_BOTS });
+      }
+      this.wantsBots = false;
     }
     if (!this.isOnline) this.setTrack(room.trackId);
     this.menu.showRoom(room, me);
@@ -214,6 +237,7 @@ export class Game {
     if (!this.online) return;
     Object.assign(this.online, { room, me });
     this.opponents.refresh(room.players);
+    this.takeOverBots(this.online);
     if (room.phase !== 'racing') this.endOnlineRace();
   }
 
@@ -225,22 +249,72 @@ export class Game {
     }
     this.online = { room, me, startedAt: performance.now(), finished: false, sendIn: 0, standingsIn: 0, order: [me], items: room.items ? new ItemField(this.path, me.id) : null };
     this.opponents.begin(room.players.filter((p) => p.id !== me.id));
+    this.takeOverBots(this.online);
     this.placeCar(new CarSimulation(this.path, gridPlace(me.slot)));
     this.hud.setLaps(room.laps);
     this.hud.setItems(this.online.items?.held ?? null);
     this.setScreen('racing');
   }
 
+  /** The host drives the bots. If the host leaves, the next one goes on from where they are. */
+  private takeOverBots(online: OnlineRace): void {
+    const { room, me } = online;
+    if (room.hostId !== me.id || room.phase !== 'racing') return;
+    const players = room.players.filter((p) => p.bot && p.racing);
+    if (this.bots) return this.bots.keep(new Set(players.map((p) => p.id)));
+    if (players.length === 0) return;
+    this.bots = new RaceBots(this.path, room.laps, room.bots.level, room.items, {
+      onItem: (id, event) => {
+        this.room?.send({ t: 'item', e: event, bot: id });
+        this.onItemEvent(id, event);
+      },
+      onFinish: (id) => this.room?.send({ t: 'finish', time: this.raceTime(online), bot: id }),
+    });
+    for (const p of players) if (p.finish === null) this.bots.add(p.id, p.slot, this.opponents.handOver(p.id, performance.now()) ?? undefined);
+  }
+
+  private stepBots(online: OnlineRace, bots: RaceBots, now: number): void {
+    const own = new Set(bots.bots.map((b) => b.id));
+    const humans = this.opponents.solid(now, own);
+    if (!online.finished) humans.push(this.sim.car);
+    bots.step(STEP, humans, online.order.filter((p) => p.finish === null).map((p) => p.id));
+  }
+
+  /** Shares the bots with the other players, and with our own list of opponents. */
+  private sendBots(online: OnlineRace, bots: RaceBots): void {
+    const now = performance.now();
+    const states = bots.bots.map(({ id, sim, controls, progress }): [string, number[]] => [id, packSnapshot({
+      time: now, car: sim.car, offRoad: sim.offRoad, damage: sim.damage, progress, controls: { braking: controls.brake > 0, handbrake: false },
+    })]);
+    for (const [id, packed] of states) this.opponents.receive(id, packed, now);
+    this.room?.send({ t: 'botStates', s: states });
+
+    // Nobody should have to wait for bots: once all players are in, the rest get the time they were heading for
+    if (online.room.players.some((p) => p.racing && !p.bot && p.finish === null)) return;
+    const time = this.raceTime(online);
+    for (const bot of bots.bots) {
+      if (bot.finished) continue;
+      bot.finished = true;
+      const left = online.room.laps * this.path.length - bot.progress;
+      this.room?.send({ t: 'finish', time: time + left / Math.max(15, bot.progress / time), bot: bot.id });
+    }
+  }
+
+  /** Real time, because the simulation can run slow in a hidden tab. */
+  private raceTime(online: OnlineRace): number {
+    return (performance.now() - online.startedAt) / 1000 - COUNTDOWN;
+  }
+
   private finishOnlineRace(online: OnlineRace): void {
     online.finished = true;
     this.hud.setWarning('');
-    // Real time, because the simulation can run slow in a hidden tab
-    this.room?.send({ t: 'finish', time: (performance.now() - online.startedAt) / 1000 - COUNTDOWN });
+    this.room?.send({ t: 'finish', time: this.raceTime(online) });
     this.setScreen('lobby');
   }
 
   private endOnlineRace(): void {
     this.online = null;
+    this.bots = null;
     this.opponents.clear();
     this.hud.setLaps(null);
     this.hud.setRivals([]);
@@ -252,6 +326,7 @@ export class Game {
   }
 
   private leaveRoom(): void {
+    this.wantsBots = false;
     this.room?.leave();
     this.room = null;
     if (this.online) this.endOnlineRace();
@@ -272,6 +347,7 @@ export class Game {
         controls: { braking: controls.brake > 0, handbrake: controls.handbrake },
       });
       this.room?.send({ t: 'state', s });
+      if (this.bots) this.sendBots(online, this.bots);
     }
 
     const rivals = this.opponents.list();
@@ -295,7 +371,7 @@ export class Game {
     const place = order.findIndex((p) => p.id === me.id);
     const rank = order.length > 1 ? place / (order.length - 1) : 0.5;
     const { events, picked, hit } = items.step(STEP, car, this.race.progress, rank);
-    for (const e of events) this.room?.send({ t: 'item', e });
+    for (const e of events) this.shareItem(online, e);
     if (picked.length) {
       this.hud.setItems(items.held);
       this.audio.beep(740, 0.1);
@@ -331,7 +407,12 @@ export class Game {
     if (item === 'repair') this.sim.damage = noDamage();
     this.hud.setItems(held);
     this.audio.beep(520, 0.12);
-    if (event) this.room?.send({ t: 'item', e: event });
+    if (event) this.shareItem(online, event);
+  }
+
+  private shareItem(online: OnlineRace, e: ItemEvent): void {
+    this.room?.send({ t: 'item', e });
+    this.bots?.receive(e, online.me.id);
   }
 
   private onItemEvent(from: string, event: ItemEvent): void {
@@ -462,7 +543,10 @@ export class Game {
         this.previous = { ...this.sim.car };
         if (this.race.running) this.onImpact(this.sim.step(controls, others));
         for (const e of this.race.update(STEP, this.sim.projection.distance)) this.onRaceEvent(e);
-        if (online && this.race.running) this.stepItems(online);
+        if (online && this.race.running) {
+          this.stepItems(online);
+          if (this.bots) this.stepBots(online, this.bots, now);
+        }
       }
     }
 

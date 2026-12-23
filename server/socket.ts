@@ -13,7 +13,7 @@ const MAX_BACKLOG = 64 * 1024;
 /** Adds the multiplayer socket to a web server. */
 export function attachRooms(server: Pick<Server, 'on'>): Rooms {
   const rooms = new Rooms();
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048 });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   const alive = new WeakSet<WebSocket>();
 
   // Vite uses the same server for live reload, so only our own path is handled here.
@@ -26,7 +26,7 @@ export function attachRooms(server: Pick<Server, 'on'>): Rooms {
     const client: Client = {
       send(message) {
         if (ws.readyState !== ws.OPEN) return;
-        if (message.t === 'state' && ws.bufferedAmount > MAX_BACKLOG) return;
+        if ((message.t === 'state' || message.t === 'botStates') && ws.bufferedAmount > MAX_BACKLOG) return;
         ws.send(JSON.stringify(message));
       },
     };
