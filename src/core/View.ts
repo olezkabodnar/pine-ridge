@@ -2,6 +2,7 @@ import {
   ACESFilmicToneMapping, BackSide, Color, DirectionalLight, Fog, HemisphereLight, Mesh, PCFShadowMap,
   PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, SpotLight, Vector3, WebGLRenderer, type Object3D,
 } from 'three';
+import { findGraphics, pixelRatioFor, type GraphicsPreset } from '../config/graphics';
 import type { Theme } from '../tracks/themes';
 import { TAG_LAYER } from '../vehicles/nameTag';
 import { Mirror } from './Mirror';
@@ -21,6 +22,7 @@ export class View {
   private readonly sky: Mesh<SphereGeometry, ShaderMaterial>;
   private readonly mirror = new Mirror();
   private mirrorFrame: HTMLElement | null = null;
+  private graphics = findGraphics('high');
 
   constructor(container: HTMLElement) {
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -35,8 +37,6 @@ export class View {
     this.scene.add(this.ambient, this.headlight, this.headlight.target);
 
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.normalBias = 0.06;
     const box = this.sun.shadow.camera;
     box.left = box.bottom = -SHADOW_RANGE;
     box.right = box.top = SHADOW_RANGE;
@@ -47,8 +47,24 @@ export class View {
     this.sky = createSky();
     this.scene.add(this.sky);
 
-    this.resize();
+    this.setGraphics(this.graphics);
     window.addEventListener('resize', () => this.resize());
+  }
+
+  /** Works at any time, also during a race. */
+  setGraphics(preset: GraphicsPreset): void {
+    this.graphics = preset;
+    const { shadow } = this.sun;
+    if (shadow.mapSize.x !== preset.shadowSize) {
+      shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
+      // Larger shadow pixels need more distance to the surface, or it gets stripes
+      shadow.normalBias = Math.max(0.06, 122 / preset.shadowSize);
+      // Made again in the new size with the next frame
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
+    this.mirror.every = preset.mirrorEvery;
+    this.resize();
   }
 
   setTheme(theme: Pick<Theme, 'sky' | 'fog' | 'sun' | 'ambient' | 'night'>): void {
@@ -102,11 +118,11 @@ export class View {
   }
 
   private resize(): void {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(pixelRatioFor(this.graphics, window.devicePixelRatio));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera.updateProjectionMatrix();
-    if (this.mirrorFrame) this.mirror.place(this.mirrorFrame.getBoundingClientRect(), this.renderer.getPixelRatio());
+    if (this.mirrorFrame) this.mirror.place(this.mirrorFrame.getBoundingClientRect(), this.renderer.getPixelRatio() * this.graphics.mirrorScale);
   }
 }
 

@@ -6,8 +6,10 @@ import type { MatchInfo } from '../arena/Match';
 import { ARENA_ID, ARENA_NAME } from '../config/arena';
 import type { TrackPath } from '../tracks/TrackPath';
 import { carConfig } from '../config/car';
+import type { GraphicsPreset } from '../config/graphics';
 import type { HeldItem } from '../config/items';
 import { escapeHtml, formatDelta, formatTime } from './format';
+import { GraphicsPicker } from './GraphicsPicker';
 import { TrackPicker } from './TrackPicker';
 import { ITEM_ICONS, ITEM_NAMES } from './itemIcons';
 
@@ -71,6 +73,7 @@ const template = `
       <button data-id="bots" class="quiet">Play with bots</button>
       <button data-id="online" class="quiet">Play with friends</button>
     </div>
+    <div data-id="titleGraphics"></div>
     <p class="hint race-only">Crashes damage the car. To repair it, slow down in the blue pit box on the right, just after the start line.</p>
     <p class="hint arena-only">Press <kbd>Space</kbd> again in the air to jump higher, or hold a direction to flip. Use nitro in the air to fly. Drive over the yellow pads for more nitro.</p>
     <ul class="keys arena-only">
@@ -97,12 +100,14 @@ const template = `
     <button data-id="restart" class="quiet">Restart <kbd>R</kbd></button>
     <button data-id="endRace" class="quiet">End race for everyone</button>
     <button data-id="leave" class="quiet">Leave room</button>
+    <div data-id="pauseGraphics"></div>
   </section>`;
 
 export class Hud {
   private readonly el: Record<string, HTMLElement> = {};
   private readonly lights: HTMLElement[];
   private readonly picker: TrackPicker;
+  private readonly graphics: GraphicsPicker[];
   private marker!: SVGCircleElement;
   private pitLimit = 0;
   private laps: number | null = null;
@@ -111,13 +116,18 @@ export class Hud {
 
   constructor(
     private readonly root: HTMLElement,
-    actions: { pickTrack(id: string): void; start(): void; online(): void; bots(): void; garage(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
+    actions: { pickTrack(id: string): void; pickGraphics(preset: GraphicsPreset): void; start(): void; online(): void; bots(): void; garage(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
   ) {
     root.innerHTML = template;
     root.querySelectorAll<HTMLElement>('[data-id]').forEach((e) => (this.el[e.dataset.id!] = e));
     this.lights = [...this.el.rpm.children] as HTMLElement[];
     this.picker = new TrackPicker(actions.pickTrack);
     this.el.tracks.replaceWith(this.picker.element);
+    this.graphics = [this.el.titleGraphics, this.el.pauseGraphics].map((place) => {
+      const picker = new GraphicsPicker(actions.pickGraphics);
+      place.replaceWith(picker.element);
+      return picker;
+    });
     // Blur after a click, so Space and Enter do not press the button again while driving.
     for (const name of ['start', 'online', 'bots', 'garage', 'resume', 'restart', 'endRace', 'leave'] as const) {
       this.el[name].addEventListener('click', () => {
@@ -130,6 +140,10 @@ export class Hud {
   /** Empty frame that the rear-view mirror is drawn under. */
   get mirror(): HTMLElement {
     return this.el.mirror;
+  }
+
+  setGraphics(preset: GraphicsPreset): void {
+    for (const picker of this.graphics) picker.show(preset);
   }
 
   /** Switches to the ball game's display. */

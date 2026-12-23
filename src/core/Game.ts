@@ -5,6 +5,7 @@ import { ChaseCamera } from '../camera/ChaseCamera';
 import { QUICK_BOTS } from '../config/bots';
 import { ARENA_ID } from '../config/arena';
 import { loadLook, paintOf, sameLook, saveLook, type CarLook } from '../config/garage';
+import { loadGraphics, saveGraphics, type GraphicsPreset } from '../config/graphics';
 import { PLAYER_COLORS, toCss } from '../config/players';
 import { findTrack, TRACKS } from '../config/track';
 import { Keyboard, type Action } from '../input/Keyboard';
@@ -82,6 +83,7 @@ export class Game {
   private readonly garage: GarageMenu;
   private showroom: Showroom | null = null;
   private look = loadLook();
+  private graphics = loadGraphics();
   /** Seat of this player. */
   private slot = 0;
   /** Where the garage was opened from. */
@@ -108,6 +110,10 @@ export class Game {
         saveTrackChoice(id);
         this.setTrack(id);
       },
+      pickGraphics: (preset) => {
+        saveGraphics(preset);
+        this.setGraphics(preset);
+      },
       start: () => this.onAction('start'),
       online: () => this.openOnline(),
       bots: () => this.playWithBots(),
@@ -131,6 +137,7 @@ export class Game {
     });
     this.garage = new GarageMenu(hudElement, { change: (look) => this.changeLook(look), close: () => this.closeGarage() });
     this.view.setMirrorFrame(this.hud.mirror);
+    this.setGraphics(this.graphics);
     const keyboard = new Keyboard((action) => this.onAction(action));
     this.driver = () => keyboard.read();
     this.arenaDriver = () => keyboard.readArena();
@@ -499,6 +506,13 @@ export class Game {
 
   // Shared by solo and online
 
+  private setGraphics(preset: GraphicsPreset): void {
+    this.graphics = preset;
+    this.view.setGraphics(preset);
+    for (const world of this.worlds.values()) world.setGraphics(preset);
+    this.hud.setGraphics(preset);
+  }
+
   /** Builds a map the first time it is needed. */
   private worldFor(id: string): World {
     const config = findTrack(id) ?? TRACKS[0];
@@ -506,6 +520,7 @@ export class Game {
     if (!world) {
       world = new World(config);
       world.group.visible = false;
+      world.setGraphics(this.graphics);
       this.worlds.set(config.id, world);
       this.view.scene.add(world.group);
     }

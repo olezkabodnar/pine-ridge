@@ -77,6 +77,7 @@ export function scatter(
     placed++;
   }
   mesh.count = placed;
+  mesh.userData.scattered = true;
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   return mesh;

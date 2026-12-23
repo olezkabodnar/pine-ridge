@@ -55,6 +55,17 @@ The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each p
 | Esc or P | Pause |
 | M | Sound on or off |
 
+## Graphics
+
+Choose Low, Medium, High or Ultra on the title screen or in the pause menu. It works right away, also during a race, and is saved in the browser. High is the normal look. The values are in `src/config/graphics.ts`.
+
+| Preset | What changes |
+|---|---|
+| Low | Lower resolution, about half the trees and rocks, shadows only from cars and loose things, mirror refreshed less often |
+| Medium | Lower resolution on very sharp screens, softer shadows, a quarter fewer trees and rocks |
+| High | Everything |
+| Ultra | Higher resolution than the screen, sharper shadows, mirror refreshed every frame |
+
 ## Online races
 
 Choose **Play online with friends**, then create a room and share its link or 4-letter code. The host picks the map and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.

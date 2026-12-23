@@ -10,7 +10,9 @@ export class Mirror {
   private readonly screen = new Scene();
   private readonly flatCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly lookAt = new Vector3();
-  private stale = true;
+  /** The image is refreshed once in this many frames, which saves most of its cost. */
+  every = 2;
+  private frame = 0;
   private rect = { x: 0, y: 0, width: 0, height: 0 };
 
   constructor() {
@@ -27,16 +29,15 @@ export class Mirror {
     this.target.setSize(Math.max(1, Math.round(rect.width * pixelRatio)), Math.max(1, Math.round(rect.height * pixelRatio)));
     this.camera.aspect = rect.width / Math.max(1, rect.height);
     this.camera.updateProjectionMatrix();
-    this.stale = true;
+    this.frame = 0;
   }
 
   /** Call after the main view is drawn, so its shadows can be reused. */
   render(renderer: WebGLRenderer, scene: Scene, sky: Object3D, car: Object3D): void {
     const { x, y, width, height } = this.rect;
     if (width === 0) return;
-    // The image is refreshed every second frame, which halves its cost.
-    if (this.stale) this.capture(renderer, scene, sky, car);
-    this.stale = !this.stale;
+    if (this.frame % this.every === 0) this.capture(renderer, scene, sky, car);
+    this.frame++;
 
     renderer.autoClear = false;
     renderer.setViewport(x, y, width, height);

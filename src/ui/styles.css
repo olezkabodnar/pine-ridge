@@ -129,13 +129,30 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .menu.garage-menu .tabs button[aria-pressed='true'] { border-bottom-color: var(--orange); font-weight: 700; }
 .menu .choices button, .menu .paints button { justify-content: center; margin: 0; padding: 11px 4px; font-size: 16px; color: var(--ink); background: #e2d8c4; border: 3px solid transparent; }
 .menu .choices button:hover, .menu .paints button:hover { background: #d6cab2; }
-.menu.garage-menu button[aria-pressed='true'] { border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--cream); }
+.menu.garage-menu button[aria-pressed='true'], .menu .graphics button[aria-pressed='true'] { border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--cream); }
 .paints { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; margin-top: 6px; }
 .menu .paints button { height: 40px; padding: 0; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25); }
 .menu .paints button:first-child { grid-column: span 2; }
 .garage-menu [data-id='garageDone'] { margin-top: 16px; }
+.graphics { margin: 14px 0 0; padding: 0; border: 0; }
+.graphics legend { padding: 0; font-size: 17px; font-weight: 700; }
+.menu .graphics button { padding-block: 6px; }
+.menu .graphics .hint { min-height: 2.6em; margin-top: 6px; }
+/* One line, to save room */
+.title-menu .graphics { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 14px; }
+.title-menu .graphics legend { float: left; }
+.title-menu .graphics .choices { margin: 0; }
+.title-menu .graphics .hint { display: none; }
 .title-menu button { margin-top: 16px; padding-block: 12px; }
 .title-menu .keys { margin-top: 12px; gap: 6px 14px; font-size: 15px; }
+@media (max-height: 800px) {
+  .title-menu { width: 540px; bottom: 8px; padding-block: 14px; max-height: calc(100vh - 16px); }
+  .title-menu h1 { font-size: 46px; }
+  .title-menu .tracks { margin-top: 12px; }
+  .title-menu .pair { margin-top: 0; }
+  .title-menu button, .title-menu .pair button { margin-top: 10px; }
+  .title-menu .graphics { margin-top: 10px; }
+}
 /* Players next to the settings, so both fit on a small screen */
 @media (min-width: 1000px) {
   .lobby-menu { width: 900px; }
@@ -144,7 +161,7 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 /* Always reachable, however long the player list is */
 .lobby-menu .actions { position: sticky; bottom: -24px; margin: 14px -4px -24px; padding: 2px 4px 24px; background: var(--cream); }
 .lobby-menu .actions button { margin-top: 10px; }
-.pause-menu { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 300px; }
+.pause-menu { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 380px; }
 .menu h1 { font-size: 64px; line-height: 1; letter-spacing: -0.01em; }
 .menu h2 { font-size: 36px; }
 .tracks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 18px; }
