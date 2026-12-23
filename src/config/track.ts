@@ -142,7 +142,7 @@ export const volcanoBay: TrackConfig = {
       { at: -120, side: -3.6 }, { at: -98, side: 3.6 },
     ],
     jumps: [{ at: 366, over: 'sharks' }, { at: 746, over: 'lava' }],
-    loop: { at: 104 },
+    loop: { at: 92 },
     bombs: [
       { at: 530, side: -2.5, every: 7, first: 9 }, { at: 552, side: 3, every: 7, first: 11.5 },
       { at: 868, side: 2.5, every: 6, first: 8 },

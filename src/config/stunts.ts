@@ -24,18 +24,26 @@ export const stuntConfig = {
     restart: 16,
   },
   loop: {
-    /** Metres of the lap that the loop takes. The way round it is longer. */
-    length: 64,
-    /** The two ways move apart over this distance, before the circle starts. */
-    spread: 17,
-    radius: 14,
+    /** Straight road before and after the round part, where the way in and the way out move apart. */
+    approach: 30,
+    /** Length of the round part. */
+    round: 92,
+    /** How much tighter the bend is at the top than at the bottom. 0 is a circle. */
+    ease: 0.6,
     /** The way up and the way down pass each other this far from the middle. */
-    apart: 5,
+    apart: 5.6,
     /** Distance from the middle to the walls, before the road is squeezed to fit. */
     wall: 7.6,
-    squeeze: 0.6,
+    squeeze: 0.58,
     /** The walls come closer over this distance. */
     taper: 22,
+    /** Slows cars on the way up. Without enough speed they fall off. */
+    gravity: 20,
+    /** Share of the sideways bends that the driver has to steer. The walls of the track do the rest. */
+    drift: 0.35,
+    /** Seconds on the ground after a fall, and how hard it is, as an impact in m/s. */
+    downFor: 0.8,
+    impact: 10,
   },
   bomb: { radius: 3.2, danger: 0.5, warning: 1.8, stun: 1.1, impact: 9 },
   /** Height of the sea and the lava. */

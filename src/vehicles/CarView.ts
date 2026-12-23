@@ -38,8 +38,12 @@ export class CarView {
   private readonly wanted = new Vector3();
   private readonly lean = new Quaternion();
   private readonly basis = new Matrix4();
+  /** Turns the car upright again while it falls off a loop. 1 is as it left the road. */
+  private tumble = 0;
+  private readonly left = new Quaternion();
   private pitch = 0;
   private roll = 0;
+  private squat = 0;
   private lastForward = 0;
   /** Extra turn while spinning out of control. */
   private spin = 0;
@@ -100,6 +104,8 @@ export class CarView {
     controls: Pick<Controls, 'brake' | 'handbrake'>, dt: number,
   ): void {
     const p = this.pose;
+    // Leaving a loop, the two states are not measured the same way
+    if (previous.air !== current.air) previous = current;
     p.x = lerp(previous.x, current.x, blend);
     p.z = lerp(previous.z, current.z, blend);
     p.heading = previous.heading + angleDelta(previous.heading, current.heading) * blend;
@@ -118,10 +124,18 @@ export class CarView {
       -Math.atan(ground.grade * (-cos * ground.tx + sin * ground.tz)),
     );
 
-    p.loop = this.onLoop(ground, p.heading);
+    const wasOn = p.loop !== null;
+    p.loop = current.air ? null : this.onLoop(ground, p.heading);
+    if (wasOn && current.air) this.tumble = 1;
+    else if (!current.air) this.tumble = 0;
+    if (this.tumble > 0) {
+      this.tumble = Math.max(0, this.tumble - dt / 1.3);
+      root.quaternion.slerp(this.left, this.tumble);
+    }
     if (p.loop) {
       root.position.set(p.x, p.y, p.z);
       root.quaternion.setFromRotationMatrix(this.basis.makeBasis(new Vector3().crossVectors(p.loop.up, p.loop.forward), p.loop.up, p.loop.forward));
+      this.left.copy(root.quaternion);
     }
 
     if (current.stun > 0 || this.spin > 0) {
@@ -132,7 +146,7 @@ export class CarView {
       root.rotateY(this.spin);
     }
 
-    if (current.air) root.rotation.x -= clamp(current.vy * 0.022, -0.3, 0.45);
+    if (current.air && this.tumble === 0) root.rotation.x -= clamp(current.vy * 0.022, -0.3, 0.45);
     if (current.flip > 0 || this.flip > 0) {
       this.flip += dt / FLIP_TIME;
       if (this.flip < 1) root.rotation.x += this.flip * Math.PI * 2;
@@ -149,7 +163,9 @@ export class CarView {
     this.pitch += (-accel * 0.0022 - this.pitch) * damp(9, dt);
     this.roll += (current.yawRate * forward * 0.0026 - this.roll) * damp(9, dt);
     body.rotation.set(this.pitch, 0, this.roll);
-    body.position.y = Math.sin(performance.now() * 0.05) * 0.003 * Math.min(1, Math.abs(forward) / 20);
+    // Pressed into its springs on a loop
+    this.squat += ((p.loop ? 0.055 : 0) - this.squat) * damp(7, dt);
+    body.position.y = -this.squat + Math.sin(performance.now() * 0.05) * 0.003 * Math.min(1, Math.abs(forward) / 20);
 
     wheels.forEach(({ steer, spin }, i) => {
       if (i < 2) steer.rotation.y = -current.steer * lerp(0.48, 0.2, clamp(Math.abs(forward) / 50, 0, 1));

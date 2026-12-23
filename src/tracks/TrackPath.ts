@@ -2,7 +2,7 @@ import { CatmullRomCurve3, Vector3 } from 'three';
 import type { TrackConfig } from '../config/track';
 import { stuntConfig } from '../config/stunts';
 import { clamp, lerp, mod, smoothstep } from '../core/math';
-import { Loop, type LoopFrame } from './loop';
+import { Loop, LOOP_LENGTH, type LoopFrame } from './loop';
 
 export interface TrackSample {
   x: number;
@@ -89,7 +89,8 @@ export class TrackPath {
     this.samples.forEach((s, i) => (s.y = s.base + this.rampAt(i * this.spacing)));
     this.samples.forEach((s, i) => (s.grade = (this.at(i + 1).y - this.at(i - 1).y) / (2 * this.spacing)));
     const from = snap(stunts.loop.at);
-    this.loop = { from, to: snap(from + stuntConfig.loop.length), shape: new Loop(this.at(Math.round(from / this.spacing))) };
+    const to = snap(from + LOOP_LENGTH);
+    this.loop = { from, to, shape: new Loop(this.at(Math.round(from / this.spacing)), to - from) };
   }
 
   /** Extra height near a jump. Over the gap it goes straight from one end of the road to the other. */

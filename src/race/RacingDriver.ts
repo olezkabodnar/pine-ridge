@@ -161,10 +161,12 @@ export class RacingDriver {
   private recover(sim: CarSimulation, speed: number, dt: number): boolean {
     const { car, path, projection } = sim;
     if (car.stun > 0 || car.air) return false;
-    const slow = Math.abs(speed) < 3;
+    const stalled = path.inLoop(projection.distance) && speed < 8;
+    const slow = Math.abs(speed) < 3 || stalled;
     this.lostFor = slow || this.reverseFor > 0 ? this.lostFor + dt : Math.max(0, this.lostFor - dt);
     if (this.lostFor > 6) {
-      const p = path.pointAt(projection.distance, 0);
+      // Without a run-up the loop cannot be done, so it goes on behind it
+      const p = path.pointAt(path.loop && path.inLoop(projection.distance) ? path.loop.to + 6 : projection.distance, 0);
       Object.assign(car, { x: p.x, z: p.z, heading: Math.atan2(p.tx, p.tz), vx: 0, vz: 0, yawRate: 0 });
       this.lostFor = this.reverseFor = this.stuckFor = 0;
       return false;

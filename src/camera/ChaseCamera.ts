@@ -50,7 +50,8 @@ export class ChaseCamera {
     const wobble = () => (Math.random() - 0.5) * this.shake;
     const sin = Math.sin(this.angle);
     const cos = Math.cos(this.angle);
-    if (pose.loop) return this.followLoop(pose, pose.loop, distance, pace);
+    if (pose.loop) return this.followLoop(pose, pose.loop, distance, pace, dt);
+    if (this.looping && car.air) return this.watchFall(pose, dt);
     if (this.looping) this.height = y;
     this.looping = false;
     this.camera.up.copy(this.up.lerp(UP, damp(10, dt)).normalize());
@@ -64,17 +65,29 @@ export class ChaseCamera {
     this.setFov(lerp(58, 76, pace * pace) + this.boost * 9);
   }
 
-  /** Rolls over together with the car. */
-  private followLoop(pose: CarPose, loop: NonNullable<CarPose['loop']>, distance: number, pace: number): void {
-    // The steps of the loop are smooth already, so only the way in needs blending
+  /** Stays where it is while the car drops off the loop. */
+  private watchFall(pose: CarPose, dt: number): void {
+    this.up.lerp(UP, damp(2.5, dt)).normalize();
+    this.target.lerp(new Vector3(pose.x, pose.y + 0.6, pose.z), damp(9, dt));
+    // Never below the ground
+    this.camera.position.y = Math.max(this.camera.position.y, 1.5);
+    this.camera.up.copy(this.up);
+    this.camera.lookAt(this.target);
+  }
+
+  /** Swings round behind the car, a little late, so the speed can be felt. */
+  private followLoop(pose: CarPose, loop: NonNullable<CarPose['loop']>, distance: number, pace: number, dt: number): void {
     if (!this.looping) {
       this.forward.set(Math.sin(this.angle), 0, Math.cos(this.angle));
       this.looping = true;
     }
-    this.forward.lerp(loop.forward, 0.25).normalize();
-    this.up.lerp(loop.up, 0.25).normalize();
+    this.forward.lerp(loop.forward, damp(17, dt)).normalize();
+    this.up.lerp(loop.up, damp(17, dt)).normalize();
     const { x, y, z } = pose;
-    this.camera.position.set(x, y, z).addScaledVector(this.forward, -distance).addScaledVector(this.up, 2.9);
+    this.camera.position.set(x, y, z).addScaledVector(this.forward, -distance).addScaledVector(this.up, 2.8);
+    const shake = 0.05 * pace + this.shake;
+    this.camera.position.x += (Math.random() - 0.5) * shake;
+    this.camera.position.y += (Math.random() - 0.5) * shake;
     this.target.set(x, y, z).addScaledVector(loop.forward, 4).addScaledVector(loop.up, 1.3);
     this.camera.up.copy(this.up);
     this.camera.lookAt(this.target);

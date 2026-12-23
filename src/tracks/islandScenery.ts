@@ -7,6 +7,7 @@ import { stuntConfig, type Stunts } from '../config/stunts';
 import { merge, MeshBuilder, paint } from '../core/geometry';
 import { clamp, createRandom, lerp, mod } from '../core/math';
 import { SmokePool } from '../vehicles/SmokePool';
+import { LOOP_TOP } from './loop';
 import type { Scenery } from './scenery';
 import { box, clouds, flat, glowing, scatter, type KeepOut } from './sceneryKit';
 import type { Terrain } from './terrain';
@@ -413,10 +414,9 @@ function createSharkArch(path: TrackPath): Mesh {
 /** Posts that hold up the loop. */
 function createLoopFrame(path: TrackPath): Mesh {
   const loop = path.loop!;
-  const { radius } = stuntConfig.loop;
   const p = path.pointAt((loop.from + loop.to) / 2, 0);
   const x = 13;
-  const top = radius * 2 + 2.5;
+  const top = LOOP_TOP + 2.5;
   const parts: BufferGeometry[] = [box(x * 2 + 2, 1.2, 1.6, 0, top, 0, 0xffd21f)];
   for (const side of [-1, 1]) {
     for (const lean of [-1, 1]) {

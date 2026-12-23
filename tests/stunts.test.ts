@@ -3,7 +3,7 @@ import { stuntConfig } from '../src/config/stunts';
 import { volcanoBay } from '../src/config/track';
 import { localVelocity, noControls } from '../src/physics/carPhysics';
 import { CarSimulation, STEP, type StuntEvent } from '../src/race/Simulation';
-import { LOOP_STRETCH } from '../src/tracks/loop';
+import { LOOP_TOP } from '../src/tracks/loop';
 import { TrackPath } from '../src/tracks/TrackPath';
 
 const path = new TrackPath(volcanoBay);
@@ -96,7 +96,8 @@ describe('the loop', () => {
       highest = Math.max(highest, p.y);
       last = p;
     }
-    expect(highest).toBeGreaterThan(stuntConfig.loop.radius * 1.9);
+    expect(highest).toBeCloseTo(LOOP_TOP + path.at(Math.round(from / path.spacing)).y, 0);
+    expect(highest).toBeGreaterThan(20);
   });
 
   it('has the way up beside the way down', () => {
@@ -109,12 +110,12 @@ describe('the loop', () => {
     const half = (to - from) / 2;
     const wall = stuntConfig.loop.wall;
     let pairs = 0;
-    for (let a = stuntConfig.loop.spread / 2; a < half; a += 0.1) {
-      for (let b = half; b < half * 2 - stuntConfig.loop.spread / 2; b += 0.1) {
+    for (let a = 8; a < half; a += 0.1) {
+      for (let b = half; b < half * 2 - 8; b += 0.1) {
         const [up, down] = [edge(a, wall), edge(b, -wall)];
         if (Math.abs(up.along - down.along) > 0.3 || Math.abs(up.y - down.y) > 1.8) continue;
         // At the very top the two are the same piece of road
-        if (up.y > stuntConfig.loop.radius * 1.5) continue;
+        if (up.y > LOOP_TOP * 0.85) continue;
         pairs++;
         expect(up.across).toBeLessThan(down.across);
       }
@@ -130,8 +131,49 @@ describe('the loop', () => {
   it('takes as long as its real length', () => {
     const { sim, run } = carAt(from + 1, 0, 40);
     run(1, 0);
-    expect(sim.projection.distance).toBeLessThan(from + 1 + 41 / LOOP_STRETCH);
-    expect(localVelocity(sim.car).forward).toBeGreaterThan(35);
+    expect(sim.projection.distance).toBeLessThan(from + 1 + 41 / shape.stretch);
+  });
+
+  it('slows a car on the way up and speeds it up on the way down', () => {
+    const { sim, run } = carAt(from + 1, 0, 50);
+    const speeds: [number, number][] = [];
+    while (path.inLoop(sim.projection.distance)) {
+      run(STEP / 2, 0);
+      speeds.push([sim.projection.distance, localVelocity(sim.car).forward]);
+    }
+    const top = speeds.find(([d]) => d > (from + to) / 2)![1];
+    expect(top).toBeLessThan(40);
+    expect(speeds.at(-1)![1]).toBeGreaterThan(top + 5);
+  });
+
+  it('drops a car that is too slow, which then goes on behind it', () => {
+    const { sim, events, run } = carAt(from + 1, 0, 34);
+    let highest = 0;
+    for (let i = 0; i < 600 && !events.includes('fall'); i++) {
+      run(STEP / 2, 0);
+      if (sim.car.air) highest = Math.max(highest, sim.car.y);
+    }
+    expect(highest).toBeGreaterThan(8);
+    expect(events).toEqual(['fall']);
+    run(stuntConfig.loop.downFor + 0.1, 0);
+    expect(sim.car).toMatchObject({ y: 0, air: false });
+    expect(sim.projection.distance).toBeGreaterThan(to);
+  });
+
+  it('lets a car that is far too slow roll back down', () => {
+    const { sim, events, run } = carAt(from + 1, 0, 20);
+    run(5, 0);
+    expect(events).toEqual([]);
+    expect(sim.projection.distance).toBeLessThan((from + to) / 2);
+    expect(sim.car.air).toBe(false);
+  });
+
+  it('can be done from the boost pad at any normal speed', () => {
+    for (const speed of [30, 40, 60]) {
+      const { sim, events, run } = carAt(74, 0, speed);
+      for (let i = 0; i < 80 && sim.projection.distance < to; i++) run(0.1);
+      expect(events).toEqual(['boost']);
+    }
   });
 });
 

@@ -4,7 +4,6 @@ import { collideWithBarriers } from '../physics/barriers';
 import { bumpCars } from '../physics/carContact';
 import { stuntConfig } from '../config/stunts';
 import { mod } from '../core/math';
-import { LOOP_STRETCH } from '../tracks/loop';
 import { createCarState, localVelocity, noControls, stepCar, type CarState, type Controls } from '../physics/carPhysics';
 import { addImpact, damagedConfig, isDamaged, noDamage, repair, type Damage } from '../physics/damage';
 import type { TrackPath, TrackProjection } from '../tracks/TrackPath';
@@ -22,7 +21,7 @@ const SOLO_GRID: GridPlace = { behind: 8, right: 0 };
 /** Two staggered columns, first seat in front. */
 export const gridPlace = (slot: number): GridPlace => ({ behind: 8 + slot * 5, right: slot % 2 ? 3.2 : -3.2 });
 
-export type StuntEvent = 'boost' | 'jump' | 'land' | 'sharks' | 'lava' | 'bomb';
+export type StuntEvent = 'boost' | 'jump' | 'land' | 'sharks' | 'lava' | 'bomb' | 'fall';
 
 /** A flying car keeps its speed and cannot steer. */
 const inAir = (cfg: CarConfig): CarConfig => ({ ...cfg, grip: 0, handbrakeGrip: 0, stunGripFactor: 0, rollingDrag: 0, stunDecel: 0, maxSlipAngle: Math.PI, empDecel: 0 });
@@ -37,9 +36,11 @@ export class CarSimulation {
   pitStatus: PitStatus = 'none';
   /** Seconds since the start. Decides when lava bombs land, so it is the same for all players. */
   clock = 0;
-  /** Seconds left under water. */
+  /** Seconds left under water, or on the ground after falling off the loop. */
   sunkFor = 0;
   onStunt: (event: StuntEvent) => void = () => {};
+  /** Dropping from the loop. The car is then where the simulation says, not on the loop's road. */
+  private falling = false;
   private boostFor = 0;
   private safeFor = 0;
   private currentDamage = noDamage();
@@ -76,18 +77,19 @@ export class CarSimulation {
     const { roadHalfWidth } = this.path.config;
     this.clock += STEP;
     if (this.sunkFor > 0) return this.sink();
+    const loop = !this.car.air && this.path.inLoop(this.projection.distance) ? this.path.loop : null;
+    if (loop) this.rideLoop(loop);
     const height = this.projection.height + this.car.y;
     const from = { x: this.car.x, z: this.car.z };
-    const looping = this.path.inLoop(this.projection.distance);
     // A ghost turns solid only once it is clear of other cars
     const inside = this.car.ghost > 0 && others.some((o) => Math.hypot(o.x - this.car.x, o.z - this.car.z) < 4.5);
     if (inside) this.car.ghost = Math.max(this.car.ghost, 2 * STEP);
     if (this.car.air) stepCar(this.car, noControls(), inAir(this.handling), false, STEP);
     else stepCar(this.car, controls, this.handling, this.offRoad, STEP);
-    if (looping) {
+    if (loop && !this.car.air) {
       // The way round is longer than the piece of the lap below it
       const { tx, tz } = this.projection;
-      const extra = ((this.car.x - from.x) * tx + (this.car.z - from.z) * tz) * (1 - 1 / LOOP_STRETCH);
+      const extra = ((this.car.x - from.x) * tx + (this.car.z - from.z) * tz) * (1 - 1 / loop.shape.stretch);
       this.car.x -= tx * extra;
       this.car.z -= tz * extra;
     }
@@ -96,7 +98,8 @@ export class CarSimulation {
     this.projection = this.path.project(this.car.x, this.car.z, this.projection.index);
     // Angle from the direction of the track, before the impact turns the car
     const angle = this.trackAngle();
-    const impact = collideWithBarriers(this.car, this.projection, this.path.barrierAt(this.projection.distance) - this.sideReach());
+    const wall = this.falling ? Infinity : this.path.barrierAt(this.projection.distance);
+    const impact = collideWithBarriers(this.car, this.projection, wall - this.sideReach());
     if (impact > 0 && this.car.shield === 0) {
       const side = Math.sign(this.projection.lateral);
       const damage = addImpact(this.damage, impact, -Math.sin(angle) * side, Math.cos(angle) * side);
@@ -111,8 +114,42 @@ export class CarSimulation {
 
   /** The car as other players should predict it: on the loop it gets around the lap more slowly than it drives. */
   get shared(): CarState {
-    if (!this.path.inLoop(this.projection.distance)) return this.car;
-    return { ...this.car, vx: this.car.vx / LOOP_STRETCH, vz: this.car.vz / LOOP_STRETCH };
+    const { loop } = this.path;
+    if (!loop || this.car.air || !this.path.inLoop(this.projection.distance)) return this.car;
+    const { stretch } = loop.shape;
+    return { ...this.car, vx: this.car.vx / stretch, vz: this.car.vz / stretch };
+  }
+
+  /** Gravity, and the bends of the road, while the car is on the loop. */
+  private rideLoop({ from, shape }: NonNullable<TrackPath['loop']>): void {
+    const { car, projection } = this;
+    const { gravity, drift } = stuntConfig.loop;
+    const { tx, tz, distance, lateral } = projection;
+    const { position, forward, right, up } = shape.frame(distance - from, lateral);
+    const bend = shape.bend(distance - from, lateral);
+    const speed = car.vx * tx + car.vz * tz;
+
+    if (up.y < 0 && speed * speed * bend.up + gravity * up.y < 0) {
+      // Too slow to be pressed against the road
+      Object.assign(car, {
+        x: position.x, y: position.y - projection.height, z: position.z,
+        vx: forward.x * speed, vy: forward.y * speed, vz: forward.z * speed, yawRate: 0,
+        heading: Math.atan2(forward.x, forward.z), air: true, ghost: 3, nitroActive: false,
+      });
+      this.falling = true;
+      this.projection = this.path.project(car.x, car.z);
+      return;
+    }
+
+    const ahead = -gravity * forward.y * STEP;
+    const aside = -gravity * right.y * STEP;
+    const turn = bend.right * speed * drift * STEP;
+    const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+    const { vx, vz } = car;
+    // The track's right is (-tz, tx)
+    car.vx = vx * cos + vz * sin + tx * ahead - tz * aside;
+    car.vz = vz * cos - vx * sin + tz * ahead + tx * aside;
+    car.heading += turn;
   }
 
   private doStunts(height: number): void {
@@ -137,7 +174,13 @@ export class CarSimulation {
     }
     car.vy -= gravity * STEP;
     car.y = height + car.vy * STEP - projection.height;
-    if (gap) {
+    if (this.falling) {
+      if (car.y > 0) return;
+      Object.assign(car, { y: 0, vx: 0, vy: 0, vz: 0, ghost: 1 });
+      this.sunkFor = stuntConfig.loop.downFor;
+      this.damage = addImpact(this.damage, stuntConfig.loop.impact, 1, 0);
+      this.onStunt('fall');
+    } else if (gap) {
       if (projection.height + car.y < stuntConfig.liquid) this.fallIn(gap.over);
     } else if (car.y < -1) this.fallIn(this.nearestGap().over); // hit the far wall
     else if (car.y <= 0) {
@@ -161,10 +204,11 @@ export class CarSimulation {
   private sink(): number {
     const { car, path } = this;
     this.sunkFor -= STEP;
-    car.y -= 1.8 * STEP;
+    if (!this.falling) car.y -= 1.8 * STEP;
     if (this.sunkFor > 0) return 0;
     this.sunkFor = 0;
-    const at = path.pointAt(this.nearestGap().to + 6, 0);
+    const at = path.pointAt((this.falling && path.loop ? path.loop.to : this.nearestGap().to) + 6, 0);
+    this.falling = false;
     const speed = stuntConfig.jump.restart;
     Object.assign(car, { x: at.x, z: at.z, y: 0, vy: 0, air: false, heading: Math.atan2(at.tx, at.tz), vx: at.tx * speed, vz: at.tz * speed, ghost: 2 });
     this.projection = path.project(car.x, car.z);

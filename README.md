@@ -27,7 +27,7 @@ npm run dev
 
 Choose a map on the title screen. Online, the host chooses it in the room. Best laps are saved for each map.
 
-On Volcano Bay, the blue arrows speed the car up. Take the jumps at about 130 km/h or more. A car that falls in comes back behind the gap, slowly. The volcano throws lava bombs on the road: a red mark shows where one will land, and a hit spins and damages the car. A shield blocks it. All values are in `src/config/stunts.ts`.
+On Volcano Bay, the blue arrows speed the car up. Keep your speed in the loop: the climb slows the car down, and below about 50 km/h at the top it falls off. Take the jumps at about 130 km/h or more. A car that falls in comes back behind the gap, slowly. The volcano throws lava bombs on the road: a red mark shows where one will land, and a hit spins and damages the car. A shield blocks it. All values are in `src/config/stunts.ts`.
 
 ## Car Soccer
 
@@ -127,7 +127,7 @@ To repair, drive through the blue box in the pit lane at 30 km/h or less. The la
 ## Structure
 
 ```
-public/           Static files. Empty for now: models and sounds are made in code
+public/           Static files. Empty for now
 src/
   core/           Game loop, renderer, rear-view mirror, shared maths and geometry helpers
   physics/        Car handling, barrier collisions and damage
@@ -154,7 +154,7 @@ tests/            Unit tests, including an autopilot that drives full laps
 ## Tuning
 
 - **Handling:** `src/config/car.ts`. For more drift, lower `grip` or `handbrakeGrip`; for tighter corners, raise `maxLateralAccel`. Nitro strength, duration and refill times are there too.
-- **Garage:** `src/config/garage.ts` lists the choices. Body shapes are in `src/vehicles/bodies.ts`, wheels and spoilers in `src/vehicles/carParts.ts`.
+- **Garage:** `src/config/garage.ts` lists the choices. Body shapes are in `src/vehicles/bodies.ts`, wheels and spoilers in `src/vehicles/carParts.ts`. The coupe is a model from Claude 3D Builds, stored in `src/vehicles/models/coupe.json`.
 - **Bots:** `src/config/bots.ts` sets what each level can do.
 - **Championship:** `src/config/cup.ts` sets the points and lengths.
 - **Damage:** `src/config/damage.ts` sets how hard a hit must be and how much performance it costs, when parts fall off and how fast the pits repair.

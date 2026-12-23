@@ -677,6 +677,9 @@ export class Game {
       this.world.splash(car.x, car.z, e);
       this.audio.hit(14);
       this.hud.notice(e === 'sharks' ? 'Shark snack! You need more speed' : 'Too hot! You need more speed', 'slower', 2200);
+    } else if (e === 'fall') {
+      this.audio.hit(14);
+      this.hud.notice('Too slow for the loop', 'slower', 2000);
     } else if (e === 'bomb') {
       this.audio.hit(12);
       this.camera.hit(12);
