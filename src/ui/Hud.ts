@@ -3,17 +3,17 @@ import { ZONES, type Damage } from '../physics/damage';
 import type { RaceEvent, TimeTrial } from '../race/TimeTrial';
 import type { PitStatus } from '../race/Simulation';
 import type { MatchInfo } from '../arena/Match';
-import { ARENA_ID, ARENA_NAME } from '../config/arena';
+import { ARENA_NAME } from '../config/arena';
 import type { TrackPath } from '../tracks/TrackPath';
 import { carConfig } from '../config/car';
 import type { GraphicsPreset } from '../config/graphics';
 import type { HeldItem } from '../config/items';
 import { escapeHtml, formatDelta, formatTime } from './format';
 import { GraphicsPicker } from './GraphicsPicker';
-import { TrackPicker } from './TrackPicker';
+import { Chat, type ShownLine } from './Chat';
 import { ITEM_ICONS, ITEM_NAMES } from './itemIcons';
 
-export type Screen = 'title' | 'garage' | 'online' | 'lobby' | 'racing' | 'paused';
+export type Screen = 'title' | 'garage' | 'lobby' | 'racing' | 'paused';
 
 export interface StandingRow {
   name: string;
@@ -63,51 +63,29 @@ const template = `
   <div class="warning" data-id="warning" role="alert"></div>
   <div class="pit" data-id="pit" role="status"></div>
   <div class="count" data-id="count"></div>
-  <section class="menu title-menu">
-    <div class="heading"><h1 data-id="trackName"></h1><button data-id="garage" class="quiet">Garage</button></div>
-    <p class="race-only">Time trial. <span data-id="titleBest"></span></p>
-    <p class="arena-only">Drive the ball into the orange goal. Speed up to drive on the walls. Alone, you play one bot.</p>
-    <div data-id="tracks"></div>
-    <button data-id="start">Start driving <kbd>Enter</kbd></button>
-    <div class="pair">
-      <button data-id="bots" class="quiet">Play with bots</button>
-      <button data-id="online" class="quiet">Play with friends</button>
-    </div>
-    <div data-id="titleGraphics"></div>
-    <p class="hint race-only">Crashes damage the car. To repair it, slow down in the blue pit box on the right, just after the start line.</p>
-    <p class="hint arena-only">Press <kbd>Space</kbd> again in the air to jump higher, or hold a direction to flip. Use nitro in the air to fly. Drive over the yellow pads for more nitro.</p>
-    <ul class="keys arena-only">
-      <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</li>
-      <li><kbd>Space</kbd> jump</li>
-      <li><kbd>Shift</kbd> nitro</li>
-      <li><kbd>E</kbd> handbrake</li>
-      <li><kbd>C</kbd> camera</li>
-      <li><kbd>R</kbd> restart</li>
-      <li><kbd>Esc</kbd> pause</li>
-    </ul>
-    <ul class="keys race-only">
-      <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</li>
-      <li><kbd>Space</kbd> handbrake</li>
-      <li><kbd>Shift</kbd> nitro (drift to refill)</li>
-      <li><kbd>R</kbd> restart</li>
-      <li><kbd>Esc</kbd> pause</li>
-      <li><kbd>M</kbd> sound</li>
-    </ul>
-  </section>
-  <section class="menu pause-menu">
-    <h2 data-id="pauseTitle">Paused</h2>
-    <button data-id="resume">Resume <kbd>Esc</kbd></button>
-    <button data-id="restart" class="quiet">Restart <kbd>R</kbd></button>
-    <button data-id="endRace" class="quiet">End race for everyone</button>
-    <button data-id="leave" class="quiet">Leave room</button>
-    <div data-id="pauseGraphics"></div>
-  </section>`;
+  <div class="chat-toast" data-id="chatToast" role="status"></div>
+  <div class="pause">
+    <section class="menu pause-menu" aria-labelledby="pause-title">
+      <h2 id="pause-title" data-id="pauseTitle">Paused</h2>
+      <p data-id="pausePlace"></p>
+      <div class="actions">
+        <button data-id="resume">Resume <kbd>Esc</kbd></button>
+        <button data-id="restart">Restart <kbd>R</kbd></button>
+        <button data-id="toMenu">Main menu</button>
+        <button data-id="endRace">End race for everyone</button>
+        <button data-id="leaveRace">Leave room</button>
+        <button data-id="pauseSound"></button>
+      </div>
+      <div data-id="pauseGraphics"></div>
+      <div data-id="pauseChat"></div>
+    </section>
+  </div>`;
 
 export class Hud {
   private readonly el: Record<string, HTMLElement> = {};
   private readonly lights: HTMLElement[];
-  private readonly picker: TrackPicker;
-  private readonly graphics: GraphicsPicker[];
+  readonly chat: Chat;
+  private readonly graphics: GraphicsPicker;
   private marker!: SVGCircleElement;
   private pitLimit = 0;
   private laps: number | null = null;
@@ -116,20 +94,17 @@ export class Hud {
 
   constructor(
     private readonly root: HTMLElement,
-    actions: { pickTrack(id: string): void; pickGraphics(preset: GraphicsPreset): void; start(): void; online(): void; bots(): void; garage(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
+    actions: { pickGraphics(preset: GraphicsPreset): void; pauseSound(): void; chat(text: string): void; resume(): void; restart(): void; toMenu(): void; endRace(): void; leaveRace(): void },
   ) {
     root.innerHTML = template;
     root.querySelectorAll<HTMLElement>('[data-id]').forEach((e) => (this.el[e.dataset.id!] = e));
     this.lights = [...this.el.rpm.children] as HTMLElement[];
-    this.picker = new TrackPicker(actions.pickTrack);
-    this.el.tracks.replaceWith(this.picker.element);
-    this.graphics = [this.el.titleGraphics, this.el.pauseGraphics].map((place) => {
-      const picker = new GraphicsPicker(actions.pickGraphics);
-      place.replaceWith(picker.element);
-      return picker;
-    });
+    this.graphics = new GraphicsPicker(actions.pickGraphics);
+    this.el.pauseGraphics.replaceWith(this.graphics.element);
+    this.chat = new Chat(actions.chat);
+    this.el.pauseChat.replaceWith(this.chat.element);
     // Blur after a click, so Space and Enter do not press the button again while driving.
-    for (const name of ['start', 'online', 'bots', 'garage', 'resume', 'restart', 'endRace', 'leave'] as const) {
+    for (const name of ['resume', 'restart', 'toMenu', 'endRace', 'leaveRace', 'pauseSound'] as const) {
       this.el[name].addEventListener('click', () => {
         this.el[name].blur();
         actions[name]();
@@ -143,14 +118,26 @@ export class Hud {
   }
 
   setGraphics(preset: GraphicsPreset): void {
-    for (const picker of this.graphics) picker.show(preset);
+    this.graphics.show(preset);
+  }
+
+  setSound(muted: boolean): void {
+    this.el.pauseSound.textContent = muted ? 'Turn sound on' : 'Turn sound off';
+  }
+
+  /** Shows a message of another player for a few seconds while driving. */
+  chatToast({ name, text }: ShownLine): void {
+    const toast = this.el.chatToast;
+    toast.textContent = name === null ? text : `${name}: ${text}`;
+    toast.classList.add('visible');
+    window.clearTimeout(this.timers.chat);
+    this.timers.chat = window.setTimeout(() => toast.classList.remove('visible'), 5000);
   }
 
   /** Switches to the ball game's display. */
   setArena(): void {
     this.root.dataset.game = 'arena';
-    this.el.trackName.textContent = ARENA_NAME;
-    this.picker.select(ARENA_ID);
+    this.el.pausePlace.textContent = ARENA_NAME;
   }
 
   /** Shows that a replay is on. Null hides it. */
@@ -169,11 +156,10 @@ export class Hud {
 
   setTrack(path: TrackPath): void {
     this.root.dataset.game = 'race';
-    const { id, name, pit } = path.config;
-    this.el.trackName.textContent = name;
+    const { name, pit } = path.config;
+    this.el.pausePlace.textContent = name;
     this.pitLimit = Math.round(pit.speedLimit * 3.6);
     this.marker = this.drawMap(path);
-    this.picker.select(id);
   }
 
   show(screen: Screen, online: boolean): void {
@@ -181,6 +167,7 @@ export class Hud {
     this.root.dataset.mode = online ? 'online' : 'solo';
     // An online race cannot be stopped, so do not claim it is.
     this.el.pauseTitle.textContent = online ? 'Menu' : 'Paused';
+    if (screen === 'paused') this.chat.toEnd();
   }
 
   setHost(isHost: boolean): void {
@@ -226,7 +213,6 @@ export class Hud {
 
   setBest(best: number | undefined): void {
     this.el.best.textContent = formatTime(best);
-    this.el.titleBest.textContent = best === undefined ? 'No lap time set yet.' : `Best lap ${formatTime(best)}.`;
   }
 
   update(race: TimeTrial, car: CarState, speed: number, gear: number, rpm: number, position: { x: number; z: number }): void {

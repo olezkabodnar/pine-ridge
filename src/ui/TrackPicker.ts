@@ -1,4 +1,3 @@
-import { ARENA_ID, ARENA_NAME } from '../config/arena';
 import { TRACKS, type TrackConfig } from '../config/track';
 import { pathFor } from '../tracks/paths';
 
@@ -11,28 +10,28 @@ export class TrackPicker {
     this.element.className = 'tracks';
     this.element.setAttribute('role', 'group');
     this.element.setAttribute('aria-label', 'Map');
-    const add = (id: string, theme: string, html: string) => {
+    for (const track of TRACKS) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.dataset.theme = theme;
-      button.innerHTML = html;
+      button.dataset.theme = track.theme;
+      button.innerHTML = `${outline(track)}<span><b>${track.name}</b><small>${track.tagline}</small></span>`;
       button.addEventListener('click', () => {
         button.blur(); // so Enter starts the race
-        onPick(id);
+        onPick(track.id);
       });
-      this.buttons.set(id, button);
+      this.buttons.set(track.id, button);
       this.element.append(button);
-    };
-    for (const track of TRACKS) add(track.id, track.theme, `${outline(track)}<b>${track.name}</b><small>${track.tagline}</small>`);
-    add(ARENA_ID, 'arena', `${PITCH}<span><b>${ARENA_NAME}</b><small>Two teams, one huge ball</small></span>`);
+    }
   }
 
-  select(id: string): void {
-    for (const [key, button] of this.buttons) button.setAttribute('aria-pressed', String(key === id));
+  /** Guests can see the choice of the host, but not change it. */
+  select(id: string, enabled: boolean): void {
+    for (const [key, button] of this.buttons) {
+      button.setAttribute('aria-pressed', String(key === id));
+      button.disabled = !enabled;
+    }
   }
 }
-
-const PITCH = '<svg viewBox="0 0 64 40" aria-hidden="true"><path d="M8 4H56V36H8ZM32 4V36M8 14H2V26H8M56 14H62V26H56"/><circle cx="32" cy="20" r="6"/></svg>';
 
 function outline(track: TrackConfig): string {
   const points = pathFor(track).samples.filter((_, i) => i % 6 === 0).map((s) => [-s.x, -s.z]);

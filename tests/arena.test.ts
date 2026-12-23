@@ -20,12 +20,14 @@ describe('ball', () => {
     for (let n = 0; n < 40; n++) {
       const speed = () => (random() - 0.5) * 120;
       const ball = { ...createBall(), vx: speed(), vy: speed(), vz: speed() };
-      for (let i = 0; i < 1200; i++) {
+      // One check per ball: thousands of them would be slow
+      let escaped: typeof ball | null = null;
+      for (let i = 0; i < 1200 && !escaped; i++) {
         stepBall(ball, DT);
-        expect(inside(ball, ballConfig.radius)).toBe(true);
-        expect(ball.y).toBeGreaterThanOrEqual(ballConfig.radius - 0.01);
-        expect(ball.y).toBeLessThan(arena.ceiling);
+        const fine = inside(ball, ballConfig.radius) && ball.y >= ballConfig.radius - 0.01 && ball.y < arena.ceiling;
+        if (!fine) escaped = { ...ball };
       }
+      expect(escaped).toBeNull();
     }
     const ball = { ...createBall(), vx: 6 };
     for (let i = 0; i < 1200; i++) stepBall(ball, DT);

@@ -46,6 +46,13 @@ export interface RoomInfo {
   players: PlayerInfo[];
 }
 
+export interface ChatLine {
+  /** The player, who may have left since. */
+  id: string;
+  name: string;
+  text: string;
+}
+
 /** Player id and packed snapshot of each bot. */
 export type BotStates = [id: string, packed: number[]][];
 
@@ -80,6 +87,7 @@ export type ClientMessage =
   /** `by` is the last player of the scoring team who touched the ball. */
   | { t: 'goal'; round: number; team: Team; by: string | null }
   | { t: 'ball'; e: BallEvent }
+  | { t: 'chat'; text: string }
   | { t: 'state'; s: number[] };
 
 export type ServerMessage =
@@ -90,6 +98,8 @@ export type ServerMessage =
   | { t: 'botStates'; s: BotStates }
   | { t: 'item'; id: string; e: ItemEvent }
   | { t: 'ball'; id: string; e: BallEvent }
+  /** New messages, or the last ones for somebody who joined. */
+  | { t: 'chat'; lines: ChatLine[] }
   | { t: 'error'; message: string };
 
 export const SOCKET_PATH = '/play';

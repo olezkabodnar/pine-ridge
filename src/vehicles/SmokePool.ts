@@ -26,7 +26,7 @@ export class SmokePool {
   }
 
   clear(): void {
-    this.puffs.length = 0;
+    this.puffs.length = this.mesh.count = 0;
   }
 
   emit(position: Vector3, velocity: Vector3, size: number, life: number): void {

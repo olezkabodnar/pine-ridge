@@ -52,6 +52,33 @@ describe('rooms', () => {
     expect(ninth.inbox[0]).toEqual({ t: 'error', message: 'That room is full.' });
   });
 
+  it('passes chat on to everyone, cleaned up, and shows it to friends who join later', () => {
+    const [host, friend] = party(2);
+    rooms.handle(friend, { t: 'chat', text: '  hi\n\u202Ethere \u{1F3CE} ' });
+    rooms.handle(friend, { t: 'chat', text: ' \n ' });
+    rooms.handle(friend, { t: 'chat', text: 7 });
+    const line = { id: friend.room.players[1].id, name: 'P1', text: 'hi there \u{1F3CE}' };
+    for (const c of [host, friend]) expect(c.inbox.filter((m) => m.t === 'chat')).toEqual([{ t: 'chat', lines: [line] }]);
+    const late = new FakeClient();
+    rooms.handle(late, { t: 'join', name: 'Late', code: host.room.code });
+    expect(late.inbox.filter((m) => m.t === 'chat')).toEqual([{ t: 'chat', lines: [line] }]);
+    expect(late.room).not.toHaveProperty('chat');
+    rooms.handle(late, { t: 'chat', text: 'x'.repeat(500) });
+    const last = host.inbox.at(-1);
+    expect(last?.t === 'chat' && last.lines[0].text).toHaveLength(140);
+  });
+
+  it('drops chat that comes too fast, and keeps rooms apart', () => {
+    const [host, friend] = party(2);
+    const [stranger] = party(1);
+    for (let i = 0; i < 9; i++) rooms.handle(friend, { t: 'chat', text: String(i) });
+    expect(host.count('chat')).toBe(5);
+    vi.advanceTimersByTime(5000);
+    rooms.handle(friend, { t: 'chat', text: 'again' });
+    expect(host.count('chat')).toBe(6);
+    expect(stranger.count('chat')).toBe(0);
+  });
+
   it('only lets the host start', () => {
     const [host, friend] = party(2);
     rooms.handle(friend, { t: 'start' });

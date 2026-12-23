@@ -25,13 +25,19 @@ npm run dev
 | Frostpeak | Snowy mountain with hairpins and an ice tunnel. The road is slippery, so the car slides more |
 | Volcano Bay | Toy track on an island: a loop, boost pads, jumps over sharks and lava, and lava bombs |
 
-Choose a map on the title screen. Online, the host chooses it in the room. Best laps are saved for each map.
+Choose a map at the bottom of the main menu. Online, the host chooses it for everyone. Best laps are saved for each map.
 
 On Volcano Bay, the blue arrows speed the car up. Keep your speed in the loop: the climb slows the car down, and below about 50 km/h at the top it falls off. Take the jumps at about 130 km/h or more. A car that falls in comes back behind the gap, slowly. The volcano throws lava bombs on the road: a red mark shows where one will land, and a hit spins and damages the car. A shield blocks it. All values are in `src/config/stunts.ts`.
 
+## Main menu
+
+Choose what to play at the top: **Time trial** (alone, against the clock), **Race** (against bots and friends) or **Car Soccer**. The cars of everyone in your party stand on the starting grid behind the menu. **Garage** changes your car, and **Settings** has the graphics, the sound and the keys.
+
+**Invite friends** in the party panel opens a room. Send the link, or the 4-letter code. The panel shows who is there and has a chat, which also works from the pause menu (Esc) during a race. The code is in `src/ui/Hub.ts`, `src/ui/Chat.ts` and `src/core/PartyLineUp.ts`.
+
 ## Car Soccer
 
-Two teams of cars push a huge ball into each other's goal for 3 minutes. After a draw, the next goal wins. Each goal is shown again in slow motion; alone, press Space to skip it. Cars and the ball roll up the curved edge of the pitch onto the walls: keep your speed above 18 km/h or the car falls off, and press Space to jump off. Choose it like a map: solo you play against a bot, and online the players split into a blue and an orange team.
+Two teams of cars push a huge ball into each other's goal for 3 minutes. After a draw, the next goal wins. Each goal is shown again in slow motion; alone, press Space to skip it. Cars and the ball roll up the curved edge of the pitch onto the walls: keep your speed above 18 km/h or the car falls off, and press Space to jump off. Alone you play against a bot, and online the players split into a blue and an orange team.
 
 | Key | Action |
 |---|---|
@@ -57,7 +63,7 @@ The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each p
 
 ## Graphics
 
-Choose Low, Medium, High or Ultra on the title screen or in the pause menu. It works right away, also during a race, and is saved in the browser. High is the normal look. The values are in `src/config/graphics.ts`.
+Choose Low, Medium, High or Ultra in the settings or in the pause menu. It works right away, also during a race, and is saved in the browser. High is the normal look. The values are in `src/config/graphics.ts`.
 
 | Preset | What changes |
 |---|---|
@@ -68,15 +74,15 @@ Choose Low, Medium, High or Ultra on the title screen or in the pause menu. It w
 
 ## Online races
 
-Choose **Play online with friends**, then create a room and share its link or 4-letter code. The host picks the map and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
+Choose **Invite friends** and share the link or the 4-letter code. The host picks the mode and the map, and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
 
 ### Garage
 
-**Garage**, on the title screen and in a room, changes your car's body, colour, wheels and spoiler. The first cars of the game are under the Legacy tab. Your choice is saved in the browser, and friends see it online. It only changes the looks: all cars drive the same. With the colour on Auto, your car gets the colour of your seat in the room. In Car Soccer, cars have the colour of their team.
+**Garage** in the main menu changes your car's body, colour, wheels and spoiler. The first cars of the game are under the Legacy tab. Your choice is saved in the browser, and friends see it online. It only changes the looks: all cars drive the same. With the colour on Auto, your car gets the colour of your seat in the room. In Car Soccer, cars have the colour of their team.
 
 ### Bots
 
-In a room, the host chooses how many bots join (up to 7, or off) and how good they are: easy, normal or hard. They race, use items, score points and play Car Soccer, where they are shared out over the teams. **Play with bots** on the title screen opens a room with three of them. Real players always get a seat: a bot leaves when the room is full.
+In a room, the host chooses how many bots join (up to 7, or off) and how good they are: easy, normal or hard. They race, use items, score points and play Car Soccer, where they are shared out over the teams. **Race** without a room starts at once against the bots you chose; friends can still join that room later. Real players always get a seat: a bot leaves when the room is full.
 
 The host's game drives the bots, so they stop while the host's tab is hidden. If the host leaves, the next host's game takes over.
 

@@ -13,7 +13,7 @@ export class Keyboard {
     window.addEventListener('keydown', (e) => {
       // Leave typing and focused buttons alone
       const { target } = e;
-      if (target instanceof HTMLInputElement) return;
+      if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return;
       if (target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       this.held.add(e.code);

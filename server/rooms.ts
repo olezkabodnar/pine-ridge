@@ -1,12 +1,13 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_LEVELS, BOT_NAMES, MAX_BOTS, type BotLevel } from '../src/config/bots';
 import { botLook, cleanLook } from '../src/config/garage';
+import { CHAT_HISTORY, CHAT_LIMIT, MAX_CHAT_LENGTH } from '../src/config/chat';
 import { CUP_LENGTHS, DEFAULT_CUP_LENGTH } from '../src/config/cup';
 import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS } from '../src/config/players';
 import { Match } from '../src/arena/Match';
 import { ARENA_ID, type Team } from '../src/config/arena';
 import { findTrack, TRACKS } from '../src/config/track';
-import { isBallEvent, isBotStates, isItemEvent, isPackedSnapshot, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
+import { isBallEvent, isBotStates, isItemEvent, isPackedSnapshot, type ChatLine, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
 import { roundPoints } from '../src/race/cup';
 
 /** Letters that are easy to read out: no I, L or O. */
@@ -25,16 +26,21 @@ export interface Client {
 interface Room extends RoomInfo {
   clients: Map<string, Client>;
   timer?: ReturnType<typeof setTimeout>;
+  /** The last messages, for players who join later. */
+  chat: ChatLine[];
   /** Set while a ball game is on. */
   /** Points of players who left, by name, in case they come back. */
   left: Map<string, number>;
   play?: { match: Match; ticker: ReturnType<typeof setInterval> };
 }
 
-function cleanName(value: unknown): string {
-  const name = typeof value === 'string' ? value.replace(/[\p{C}\s]+/gu, ' ').trim() : '';
-  return [...name].slice(0, MAX_NAME_LENGTH).join('') || 'Driver';
+/** One line of text without invisible characters. */
+function cleanText(value: unknown, length: number): string {
+  const text = typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}\p{Cs}\s]+/gu, ' ').trim() : '';
+  return [...text].slice(0, length).join('');
 }
+
+const cleanName = (value: unknown) => cleanText(value, MAX_NAME_LENGTH) || 'Driver';
 
 function freeSlot(room: Room): number {
   const taken = new Set(room.players.map((p) => p.slot));
@@ -51,7 +57,7 @@ function smallerTeam(players: readonly PlayerInfo[]): Team {
 /** All rooms on this server. They live in memory and disappear when empty. */
 export class Rooms {
   private readonly rooms = new Map<string, Room>();
-  private readonly seats = new Map<Client, { room: Room; player: PlayerInfo }>();
+  private readonly seats = new Map<Client, { room: Room; player: PlayerInfo; chatTimes: number[] }>();
 
   get count(): number {
     return this.rooms.size;
@@ -66,6 +72,7 @@ export class Rooms {
     const seat = this.seats.get(client);
     if (!seat) return;
     const { room, player } = seat;
+    if (m.t === 'chat') return this.chat(room, player, seat.chatTimes, m.text);
     const isHost = room.hostId === player.id;
     // The host also speaks for the bots
     const actor = m.bot === undefined ? player : isHost ? room.players.find((p) => p.bot && p.id === m.bot) : undefined;
@@ -113,6 +120,19 @@ export class Rooms {
     }
   }
 
+  private chat(room: Room, { id, name }: PlayerInfo, times: number[], value: unknown): void {
+    const text = cleanText(value, MAX_CHAT_LENGTH);
+    if (!text) return;
+    const now = Date.now();
+    while (times.length > 0 && now - times[0] >= CHAT_LIMIT.seconds * 1000) times.shift();
+    if (times.length >= CHAT_LIMIT.messages) return;
+    times.push(now);
+    const line = { id, name, text };
+    room.chat.push(line);
+    if (room.chat.length > CHAT_HISTORY) room.chat.shift();
+    this.broadcast(room, { t: 'chat', lines: [line] });
+  }
+
   leave(client: Client): void {
     const seat = this.seats.get(client);
     if (!seat) return;
@@ -139,7 +159,7 @@ export class Rooms {
     let room: Room | undefined;
     if (code === undefined) {
       if (this.rooms.size >= MAX_ROOMS) return client.send({ t: 'error', message: 'The server is full. Try again later.' });
-      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, match: null, cup: { rounds: DEFAULT_CUP_LENGTH, played: 0 }, bots: { count: 0, level: 'normal' }, left: new Map(), items: true, players: [], clients: new Map() };
+      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, match: null, cup: { rounds: DEFAULT_CUP_LENGTH, played: 0 }, bots: { count: 0, level: 'normal' }, left: new Map(), chat: [], items: true, players: [], clients: new Map() };
       this.rooms.set(room.code, room);
     } else {
       room = this.rooms.get(String(code).trim().toUpperCase());
@@ -157,9 +177,10 @@ export class Rooms {
     room.players.push(player);
     this.syncBots(room);
     room.clients.set(player.id, client);
-    this.seats.set(client, { room, player });
+    this.seats.set(client, { room, player, chatTimes: [] });
     client.send({ t: 'joined', id: player.id });
     this.broadcastRoom(room);
+    if (room.chat.length > 0) client.send({ t: 'chat', lines: room.chat });
   }
 
   /** Adds or removes bots to match the host's wish and the free seats, and shares them out over the teams. */
@@ -269,7 +290,7 @@ export class Rooms {
     this.broadcastRoom(room);
   }
 
-  private broadcastRoom({ clients: _clients, timer: _timer, play: _play, left: _left, ...info }: Room): void {
+  private broadcastRoom({ clients: _clients, timer: _timer, play: _play, left: _left, chat: _chat, ...info }: Room): void {
     const room = this.rooms.get(info.code);
     if (room) this.broadcast(room, { t: 'room', room: info });
   }

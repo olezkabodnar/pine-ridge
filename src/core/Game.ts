@@ -3,7 +3,8 @@ import { ArenaMode } from '../arena/ArenaMode';
 import { GameAudio } from '../audio/GameAudio';
 import { ChaseCamera } from '../camera/ChaseCamera';
 import { QUICK_BOTS } from '../config/bots';
-import { ARENA_ID } from '../config/arena';
+import { DEFAULT_CUP_LENGTH } from '../config/cup';
+import { ARENA_ID, TEAMS } from '../config/arena';
 import { loadLook, paintOf, sameLook, saveLook, type CarLook } from '../config/garage';
 import { loadGraphics, saveGraphics, type GraphicsPreset } from '../config/graphics';
 import { PLAYER_COLORS, toCss } from '../config/players';
@@ -13,11 +14,12 @@ import { itemConfig } from '../config/items';
 import { ItemField, type ItemEvent, type ItemHit } from '../items/ItemField';
 import { ItemView } from '../items/ItemView';
 import { Opponents } from '../net/Opponents';
-import { packSnapshot, type PlayerInfo, type RoomInfo } from '../net/protocol';
+import { packSnapshot, type ChatLine, type PlayerInfo, type RoomInfo } from '../net/protocol';
 import { RoomClient } from '../net/RoomClient';
 import { localVelocity, noControls, type CarState, type Controls } from '../physics/carPhysics';
 import { addImpact, isDamaged, noDamage, type Damage } from '../physics/damage';
 import { loadTrackChoice, saveTrackChoice } from '../race/trackChoice';
+import { loadMode, saveMode, type Mode } from '../race/modeChoice';
 import { loadBestLap, saveBestLap } from '../race/bestLapStore';
 import { RaceBots, type BotState } from '../race/RaceBots';
 import { CarSimulation, gridPlace, STEP, type PitStatus, type StuntEvent } from '../race/Simulation';
@@ -26,10 +28,12 @@ import { COUNTDOWN, TimeTrial, type RaceEvent } from '../race/TimeTrial';
 import type { TrackPath } from '../tracks/TrackPath';
 import { World } from '../tracks/World';
 import { Hud, type Screen } from '../ui/Hud';
-import { OnlineMenu } from '../ui/OnlineMenu';
+import type { ShownLine } from '../ui/Chat';
+import { Hub, partyOrder, type RaceSetup } from '../ui/Hub';
 import { CarRig } from '../vehicles/CarRig';
 import { gearbox } from '../vehicles/gearbox';
 import { GarageMenu } from '../ui/GarageMenu';
+import { PartyLineUp } from './PartyLineUp';
 import { Showroom } from './Showroom';
 import { View } from './View';
 
@@ -73,13 +77,19 @@ export class Game {
   private readonly camera: ChaseCamera;
   private readonly audio = new GameAudio();
   private readonly hud: Hud;
-  private readonly menu: OnlineMenu;
+  private readonly hub: Hub;
+  /** The room this player is in, whether or not a race is on. */
+  private party: { room: RoomInfo; me: PlayerInfo } | null = null;
+  private readonly lineUp: PartyLineUp;
+  private mode = loadMode();
+  /** For races, until there is a room with its own settings. */
+  private setup: RaceSetup = { bots: QUICK_BOTS.count, level: QUICK_BOTS.level, cup: DEFAULT_CUP_LENGTH, items: true };
+  /** On the way into a room. `start` begins the race at once. */
+  private joining: { create: boolean; start: boolean } | null = null;
   private room: RoomClient | null = null;
   private online: OnlineRace | null = null;
   /** The bots of an online race, if this player is the host. */
   private bots: RaceBots | null = null;
-  /** Set the room up for a race against bots as soon as it exists. */
-  private wantsBots = false;
   private readonly garage: GarageMenu;
   private showroom: Showroom | null = null;
   private look = loadLook();
@@ -104,40 +114,36 @@ export class Game {
     this.opponents = new Opponents(this.path, (player) => this.rigFor(player.slot, player.look));
     this.itemView = new ItemView(scene, this.path);
     this.camera = new ChaseCamera(this.view.camera);
+    this.lineUp = new PartyLineUp(scene);
 
     this.hud = new Hud(hudElement, {
-      pickTrack: (id) => {
-        saveTrackChoice(id);
-        this.setTrack(id);
-      },
-      pickGraphics: (preset) => {
-        saveGraphics(preset);
-        this.setGraphics(preset);
-      },
-      start: () => this.onAction('start'),
-      online: () => this.openOnline(),
-      bots: () => this.playWithBots(),
-      garage: () => this.openGarage(),
+      pickGraphics: (preset) => this.pickGraphics(preset),
+      pauseSound: () => this.toggleSound(),
+      chat: (text) => this.room?.send({ t: 'chat', text }),
       resume: () => this.onAction('pause'),
       restart: () => this.onAction('restart'),
+      toMenu: () => this.backToMenu(),
       endRace: () => this.room?.send({ t: 'end' }),
-      leave: () => this.leaveRoom(),
+      leaveRace: () => this.leaveRoom(),
     });
-    this.menu = new OnlineMenu(hudElement, {
-      join: (name, code) => this.joinRoom(name, code),
-      back: () => this.leaveRoom(),
-      setTrack: (id) => this.room?.send({ t: 'track', id }),
-      setBots: (count, level) => this.room?.send({ t: 'bots', count, level }),
-      setCup: (rounds) => this.room?.send({ t: 'cup', rounds }),
-      setItems: (on) => this.room?.send({ t: 'items', on }),
-      startRace: () => this.room?.send({ t: 'start' }),
+    this.hub = new Hub(hudElement, {
+      setMode: (mode) => this.pickMode(mode),
+      setTrack: (id) => this.pickTrack(id),
+      setSetup: (setup) => this.pickSetup(setup),
+      start: () => this.startChosen(),
       garage: () => this.openGarage(),
-      changeTeam: () => this.room?.send({ t: 'team' }),
+      openRoom: () => this.joinRoom(undefined, false),
+      join: (code) => this.joinRoom(code, false),
       leave: () => this.leaveRoom(),
+      changeTeam: () => this.room?.send({ t: 'team' }),
+      chat: (text) => this.room?.send({ t: 'chat', text }),
+      graphics: (preset) => this.pickGraphics(preset),
+      sound: () => this.toggleSound(),
     });
     this.garage = new GarageMenu(hudElement, { change: (look) => this.changeLook(look), close: () => this.closeGarage() });
     this.view.setMirrorFrame(this.hud.mirror);
     this.setGraphics(this.graphics);
+    this.showSound();
     const keyboard = new Keyboard((action) => this.onAction(action));
     this.driver = () => keyboard.read();
     this.arenaDriver = () => keyboard.readArena();
@@ -145,17 +151,18 @@ export class Game {
       send: (message) => this.room?.send(message),
       soloOver: () => this.setScreen('title'),
       look: () => this.look,
+      showParty: (dt) => this.lineUp.update(this.view.camera, dt),
     });
     window.addEventListener('blur', () => this.screen === 'racing' && !this.isOnline && this.setScreen('paused'));
 
     this.sim = new CarSimulation(this.path);
     this.previous = { ...this.sim.car };
     this.race = this.createRace();
-    this.setTrack(loadTrackChoice());
+    this.setTrack(this.chosenTrack);
     this.hud.setItems(null);
     this.setScreen('title');
     const invite = new URLSearchParams(location.search).get('room');
-    if (invite) this.openOnline(invite);
+    if (invite) this.hub.invite(invite);
   }
 
   private get isOnline(): boolean {
@@ -176,14 +183,15 @@ export class Game {
 
   private onAction(action: Action): void {
     const inRace = this.screen === 'racing' || this.screen === 'paused';
-    if (action === 'mute') this.hud.notice(this.audio.toggleMute() ? 'Sound off' : 'Sound on');
-    else if (action === 'start' && this.screen === 'title') this.beginSolo();
+    if (action === 'mute') this.toggleSound();
+    else if (action === 'start' && this.screen === 'title') this.startChosen();
     else if (action === 'start' && this.screen === 'paused') this.setScreen('racing');
     else if (action === 'restart' && inRace && !this.isOnline) this.beginSolo();
     else if (action === 'camera' && inRace && this.arena.active) this.arena.toggleBallCam();
     else if (action === 'item1' && this.screen === 'racing') this.useItem(0);
     else if (action === 'item2' && this.screen === 'racing') this.useItem(1);
     else if (action === 'pause' && this.screen === 'garage') this.closeGarage();
+    else if (action === 'pause' && this.hub.closeSettings()) return;
     else if (action === 'pause' && inRace) this.setScreen(this.screen === 'paused' ? 'racing' : 'paused');
   }
 
@@ -191,6 +199,88 @@ export class Game {
     if (this.arena.active) this.arena.startSolo();
     else this.placeCar(new CarSimulation(this.path));
     this.setScreen('racing');
+  }
+
+  // Main menu
+
+  /** The map to show when there is no room. */
+  private get chosenTrack(): string {
+    return this.mode === 'soccer' ? ARENA_ID : (findTrack(loadTrackChoice()) ?? TRACKS[0]).id;
+  }
+
+  private pickMode(mode: Mode): void {
+    this.mode = mode;
+    saveMode(mode);
+    if (this.party) this.room?.send({ t: 'track', id: this.chosenTrack });
+    else this.setTrack(this.chosenTrack);
+    this.refreshMenu();
+  }
+
+  private pickTrack(id: string): void {
+    saveTrackChoice(id);
+    if (this.party) this.room?.send({ t: 'track', id });
+    else this.setTrack(id);
+    this.refreshMenu();
+  }
+
+  private pickSetup(setup: RaceSetup): void {
+    this.setup = setup;
+    if (this.party) this.sendSetup(setup);
+    else this.refreshMenu();
+  }
+
+  private sendSetup({ bots, level, cup, items }: RaceSetup): void {
+    this.room?.send({ t: 'bots', count: bots, level });
+    this.room?.send({ t: 'cup', rounds: cup });
+    this.room?.send({ t: 'items', on: items });
+  }
+
+  private startChosen(): void {
+    if (this.joining) return;
+    if (this.party) this.room?.send({ t: 'start' });
+    else if (this.mode === 'race') this.joinRoom(undefined, true);
+    else this.beginSolo();
+  }
+
+  /** Leaves a solo race. */
+  private backToMenu(): void {
+    if (this.arena.active) this.arena.stop();
+    else this.placeCar(new CarSimulation(this.path));
+    this.setScreen('title');
+  }
+
+  private pickGraphics(preset: GraphicsPreset): void {
+    saveGraphics(preset);
+    this.setGraphics(preset);
+  }
+
+  private toggleSound(): void {
+    this.audio.toggleMute();
+    this.showSound();
+    if (this.screen === 'racing') this.hud.notice(this.audio.muted ? 'Sound off' : 'Sound on');
+  }
+
+  private showSound(): void {
+    this.hud.setSound(this.audio.muted);
+    this.hub.setSound(this.audio.muted);
+  }
+
+  /** Brings the menu, and the cars behind it, up to date. */
+  private refreshMenu(): void {
+    const { party, setup } = this;
+    const { id, sectors } = this.path.config;
+    const inArena = this.arena.active;
+    this.hub.show({
+      mode: party ? (party.room.trackId === ARENA_ID ? 'soccer' : 'race') : this.mode,
+      trackId: id, best: loadBestLap(id, sectors)?.time, setup, joining: this.joining !== null, party,
+    });
+    if (this.isOnline) return;
+    const paint = (p: Pick<PlayerInfo, 'slot' | 'look' | 'team'>) => (inArena ? TEAMS[p.team].color : paintOf(p));
+    const members = party
+      ? partyOrder(party.room, party.me).map((p) => (p.id === party.me.id ? { ...p, look: this.look } : p))
+          .map((p) => ({ id: p.id === party.me.id ? 'me' : p.id, look: p.look, color: paint(p), name: p.id === party.me.id ? null : p.name }))
+      : [{ id: 'me', look: this.look, color: paint({ slot: this.slot, look: this.look, team: 0 }), name: null }];
+    this.lineUp.set(members, inArena ? null : this.path);
   }
 
   /** Resets everything for a new race with this car. */
@@ -230,20 +320,13 @@ export class Game {
 
   // Online rooms
 
-  private openOnline(code?: string, problem?: string): void {
-    this.setScreen('online');
-    this.menu.open(code, problem);
-  }
-
-  /** Opens a room with bots. Friends can still join it. */
-  private playWithBots(): void {
-    this.openOnline('');
-    this.wantsBots = true;
-    this.joinRoom(this.menu.playerName, undefined);
-  }
-
-  private joinRoom(name: string, code: string | undefined): void {
-    this.room = new RoomClient(name, code, this.look, {
+  /** Without a code, this makes a new room. */
+  private joinRoom(code: string | undefined, start: boolean): void {
+    if (this.joining || this.party) return;
+    this.joining = { create: code === undefined, start };
+    this.hub.setProblem('');
+    this.refreshMenu();
+    this.room = new RoomClient(this.hub.playerName, code, this.look, {
       onRoom: (room, me) => this.onRoom(room, me),
       onStart: (room, me) => this.beginOnline(room, me),
       onState: (id, packed) => (this.arena.isOnline ? this.arena.receiveState(id, packed, performance.now()) : this.opponents.receive(id, packed, performance.now())),
@@ -252,28 +335,35 @@ export class Game {
         this.onItemEvent(id, event);
         this.bots?.receive(event, id);
       },
+      onChat: (lines) => this.onChat(lines),
       onEnd: (reason) => {
         this.leaveRoom();
-        this.openOnline(code, reason);
+        this.hub.setProblem(reason);
       },
     });
   }
 
   private onRoom(room: RoomInfo, me: PlayerInfo): void {
-    if (this.screen === 'online') {
+    if (this.party) this.announce(this.party.room, room);
+    this.party = { room, me };
+    const { joining } = this;
+    if (joining) {
+      this.joining = null;
       this.useSlot(me.slot);
-      this.setScreen('lobby');
       history.replaceState(null, '', `?room=${room.code}`);
-      if (this.wantsBots && room.hostId === me.id) {
-        this.room?.send({ t: 'track', id: loadTrackChoice() });
-        this.room?.send({ t: 'bots', ...QUICK_BOTS });
+      if (joining.create) {
+        this.room?.send({ t: 'track', id: this.chosenTrack });
+        // Friends come first: only somebody who chose to race bots gets them
+        this.sendSetup(this.mode === 'race' ? this.setup : { ...this.setup, bots: 0 });
+        if (joining.start) this.room?.send({ t: 'start' });
       }
-      this.wantsBots = false;
+      if (this.screen === 'garage') this.beforeGarage = 'lobby';
+      else this.setScreen('lobby');
     }
     // The seat may be another one than before, or a change may have come too late for the last race
     if (room.phase !== 'racing' && this.screen !== 'garage' && !sameLook(me.look, this.look)) this.room?.send({ t: 'look', look: this.look });
     if (!this.isOnline) this.setTrack(room.trackId);
-    this.menu.showRoom(room, me);
+    this.refreshMenu();
     this.hud.setHost(room.hostId === me.id);
     if (this.arena.isOnline) {
       this.arena.updateRoom(room, me);
@@ -287,6 +377,28 @@ export class Game {
     this.opponents.refresh(room.players);
     this.takeOverBots(this.online);
     if (room.phase !== 'racing') this.endOnlineRace();
+  }
+
+  /** Tells who came and went. */
+  private announce(before: RoomInfo, after: RoomInfo): void {
+    const missing = (from: RoomInfo, other: RoomInfo) => from.players.filter((p) => !p.bot && !other.players.some((o) => o.id === p.id));
+    for (const p of missing(after, before)) this.addLine({ name: null, color: '', text: `${p.name} joined` });
+    for (const p of missing(before, after)) this.addLine({ name: null, color: '', text: `${p.name} left` });
+  }
+
+  private onChat(lines: ChatLine[]): void {
+    for (const { id, name, text } of lines) {
+      const player = this.party?.room.players.find((p) => p.id === id);
+      const color = !player ? '#8a909c' : this.arena.active ? TEAMS[player.team].css : toCss(paintOf(player));
+      this.addLine({ name, color, text });
+      if (id !== this.party?.me.id) this.audio.beep(740, 0.08);
+    }
+  }
+
+  private addLine(line: ShownLine): void {
+    this.hub.chat.add(line);
+    this.hud.chat.add(line);
+    this.hud.chatToast(line);
   }
 
   private beginOnline(room: RoomInfo, me: PlayerInfo): void {
@@ -380,13 +492,15 @@ export class Game {
   }
 
   private leaveRoom(): void {
-    this.wantsBots = false;
+    this.joining = null;
     this.room?.leave();
-    this.room = null;
+    this.room = this.party = null;
+    this.hub.chat.clear();
+    this.hud.chat.clear();
     if (this.online) this.endOnlineRace();
     this.arena.stop();
     this.useSlot(0);
-    this.setTrack(loadTrackChoice());
+    this.setTrack(this.chosenTrack);
     history.replaceState(null, '', location.pathname);
     this.setScreen('title');
   }
@@ -511,6 +625,7 @@ export class Game {
     this.view.setGraphics(preset);
     for (const world of this.worlds.values()) world.setGraphics(preset);
     this.hud.setGraphics(preset);
+    this.hub.setGraphics(preset);
   }
 
   /** Builds a map the first time it is needed. */
@@ -581,6 +696,11 @@ export class Game {
   private setScreen(screen: Screen): void {
     this.screen = screen;
     this.hud.show(screen, this.isOnline);
+    this.hub.closeSettings();
+    if (screen === 'title' || screen === 'lobby') {
+      this.refreshMenu();
+      this.hub.chat.toEnd();
+    }
     if (screen !== 'racing') return;
     this.audio.start();
     // A focused text box would swallow the driving keys
@@ -594,7 +714,10 @@ export class Game {
 
   private frame(dt: number): void {
     if (this.screen === 'garage') return this.showroom?.render(this.view.renderer, dt);
+    const inMenu = (this.screen === 'title' || this.screen === 'lobby') && !this.isOnline;
+    this.lineUp.visible = inMenu;
     if (this.arena.active) return this.arena.frame(dt, this.screen, this.arenaDriver());
+    this.rig.root.visible = !inMenu;
     const now = performance.now();
     const online = this.online;
     // An online race goes on behind the menus.
@@ -660,6 +783,7 @@ export class Game {
         this.drawItems(online, dt);
       }
       if (this.screen === 'racing' || this.screen === 'paused') this.camera.follow(pose, car, dt);
+      else if (inMenu) this.lineUp.update(this.view.camera, dt);
       else this.camera.showcase(pose, dt);
       this.world.update(dt, sim.clock);
       this.view.focusLight(pose.x, pose.y, pose.z);

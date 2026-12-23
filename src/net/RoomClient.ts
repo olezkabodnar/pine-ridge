@@ -1,6 +1,6 @@
 import type { CarLook } from '../config/garage';
 import type { ItemEvent } from '../items/ItemField';
-import { SOCKET_PATH, type BallEvent, type ClientMessage, type PlayerInfo, type RoomInfo, type ServerMessage } from './protocol';
+import { SOCKET_PATH, type BallEvent, type ChatLine, type ClientMessage, type PlayerInfo, type RoomInfo, type ServerMessage } from './protocol';
 
 export interface RoomEvents {
   onRoom(room: RoomInfo, me: PlayerInfo): void;
@@ -8,6 +8,7 @@ export interface RoomEvents {
   onState(id: string, packed: number[]): void;
   onItem(id: string, event: ItemEvent): void;
   onBall(id: string, event: BallEvent): void;
+  onChat(lines: ChatLine[]): void;
   /** The room is gone: it could not be joined, or the connection dropped. */
   onEnd(reason: string): void;
 }
@@ -50,6 +51,7 @@ export class RoomClient {
     else if (m.t === 'botStates') for (const [id, packed] of m.s) this.events.onState(id, packed);
     else if (m.t === 'item') this.events.onItem(m.id, m.e);
     else if (m.t === 'ball') this.events.onBall(m.id, m.e);
+    else if (m.t === 'chat') this.events.onChat(m.lines);
     else {
       if (m.t === 'room') this.room = m.room;
       const me = this.room?.players.find((p) => p.id === this.myId);

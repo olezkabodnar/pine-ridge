@@ -3,7 +3,7 @@ export type BotLevel = (typeof BOT_LEVELS)[number];
 
 export const BOT_NAMES = ['Diesel', 'Piston', 'Clutch', 'Turbo', 'Gizmo', 'Axle', 'Sparky'];
 export const MAX_BOTS = BOT_NAMES.length;
-/** For the "Play with bots" button. */
+/** Where the main menu starts. */
 export const QUICK_BOTS = { count: 3, level: 'normal' as BotLevel };
 
 export interface BotSkill {

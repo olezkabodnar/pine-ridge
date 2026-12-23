@@ -99,7 +99,7 @@ export class ArenaMode {
     private readonly view: View,
     private readonly audio: GameAudio,
     private readonly hud: Hud,
-    private readonly hooks: { send(message: ClientMessage): void; soloOver(): void; look(): CarLook },
+    private readonly hooks: { send(message: ClientMessage): void; soloOver(): void; look(): CarLook; showParty(dt: number): void },
   ) {
     this.drawing = new ArenaView(view.scene, this.pads);
     this.drawing.hide();
@@ -304,8 +304,12 @@ export class ArenaMode {
       shown.y = Math.max(ballConfig.radius, shown.y);
       this.drawing.update(shown, this.pads, eye, dt);
       if (running) this.record(shown, now);
-      if (screen === 'racing' || screen === 'paused') this.camera.follow(this.rig.pose, state, shown, dt);
-      else this.camera.showcase(this.time);
+      const watching = screen === 'racing' || screen === 'paused';
+      // In the menu, the party stands on the pitch instead
+      this.rig.root.visible = watching || online !== null;
+      if (watching) this.camera.follow(this.rig.pose, state, shown, dt);
+      else if (online) this.camera.showcase(this.time);
+      else this.hooks.showParty(dt);
       this.view.focusLight(this.rig.pose.x, 0, this.rig.pose.z);
     }
 
