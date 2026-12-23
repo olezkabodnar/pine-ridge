@@ -3,11 +3,11 @@ import {
   MeshStandardMaterial, TorusGeometry,
 } from 'three';
 import { damageConfig } from '../config/damage';
-import { DEFAULT_LOOK, type CarLook } from '../config/garage';
+import { DEFAULT_LOOK, isLegacy, type CarLook } from '../config/garage';
 import { merge, paint } from '../core/geometry';
 import type { Zone } from '../physics/damage';
-import { bodyShapes } from './bodies';
-import { coupeGeometry, type CoupePart } from './coupeModel';
+import { bodyShapes, type BodyShape } from './bodies';
+import { carModels, unpack, wheel as modelWheel, wing as modelWing, type Part } from './carModels';
 import { spoilerGeometry, wheelGeometry, WHEEL_RADIUS } from './carParts';
 import { bar, box, loft, mirrored, topAt, type Section } from './shapes';
 
@@ -46,10 +46,6 @@ export function disposeCarModel({ root }: CarModel): void {
 }
 
 export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = DEFAULT_LOOK): CarModel {
-  const shape = bodyShapes[look.body];
-  const { hull, roof } = shape;
-  const [back, front] = [hull[0][0], hull.at(-1)![0]];
-  const windscreen = shape.glass.at(-1)![0];
   const root = new Group();
   const body = new Group();
   root.add(body);
@@ -69,10 +65,9 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
   const headlamps = { emissive: 0xffe9b8, emissiveIntensity: 1.1 };
   const taillamps = { emissive: 0xff1c10, emissiveIntensity: 0.35 };
 
-  const isCoupe = look.body === 'coupe';
-  /** The same material in a part of the coupe model. */
-  const coupe = (part: CoupePart, parent = body) => {
-    const get = (material: Parameters<typeof coupeGeometry>[1], paintedIn: number) => coupeGeometry(part, material, paintedIn);
+  /** Adds a part of a model file. Returns the material of its brake lights, if it has any. */
+  const addPart = (part: Part, parent = body) => {
+    const get = (material: Parameters<typeof unpack>[1], paintedIn: number) => unpack(part, material, paintedIn);
     const addSome = (parts: BufferGeometry[], options: Parameters<typeof add>[1]) => (parts.length ? add(parts, options, parent) : null);
     addSome(get('paint', color), gloss);
     addSome([...get('trim', dark), ...get('stripe', cream), ...get('metal', 0xa7abb0)], matte);
@@ -82,7 +77,10 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
   };
 
   /** Bodies made in code. Returns the material of the brake lights. */
-  const buildBody = () => {
+  const buildLegacy = (shape: BodyShape) => {
+    const { hull, roof } = shape;
+    const [back, front] = [hull[0][0], hull.at(-1)![0]];
+    const windscreen = shape.glass.at(-1)![0];
     /** How far the doors stick out more than on the coupe. */
     const wider = hull[3][2] - 0.93;
     const extras = shape.extras?.(color, dark);
@@ -117,7 +115,7 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
         ...mirrored((s) => box(0.012, 0.5, 0.02, s * (0.927 + wider), 0.52, 0.72, dark)),
         ...mirrored((s) => box(0.012, 0.5, 0.02, s * (0.93 + wider), 0.52, -0.52, dark)),
         ...mirrored((s) => box(0.1, 0.09, 2.0, s * 0.9, 0.2, 0, dark)),
-        ...mirrored((s) => box(0.22, 0.02, 0.3, s * (look.body === 'muscle' ? 0.55 : 0.38), topAt(hull, 1.2) + 0.012, 1.2, dark)),
+        ...mirrored((s) => box(0.22, 0.02, 0.3, s * (look.body === 'old-muscle' ? 0.55 : 0.38), topAt(hull, 1.2) + 0.012, 1.2, dark)),
         box(1.3, 0.16, 0.12, 0, 0.32, back + 0.03, dark),
         ...[-0.45, -0.15, 0.15, 0.45].map((x) => box(0.03, 0.16, 0.24, x, 0.27, back + 0.03, dark)),
         box(1.5, 0.17, 0.04, 0, 0.72, back + 0.01, dark),
@@ -147,7 +145,9 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
     );
     return add(mirrored((s) => box(0.42, 0.09, 0.05, s * 0.5, 0.73, back - 0.005, 0xa01818)), taillamps);
   };
-  const tail = (isCoupe ? coupe('body') : buildBody())!;
+  const legacy = isLegacy(look.body) ? bodyShapes[look.body] : null;
+  const model = isLegacy(look.body) ? null : carModels[look.body];
+  const tail = (legacy ? buildLegacy(legacy) : addPart(model!.parts.body))!;
 
   // Parts that can come off
   const parts: LoosePart[] = [];
@@ -157,18 +157,25 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
     parts.push({ name, object, zone, threshold: damageConfig.partLoss[name] });
     return object;
   };
-  if (isCoupe && look.spoiler === 'wing') coupe('wing', loose('wing', 'rear'));
-  const spoiler = isCoupe && look.spoiler === 'wing' ? null : spoilerGeometry(look.spoiler, shape.deck, color, dark);
-  if (spoiler) {
+  const [, deckY, deckZ] = model?.spoiler ?? [];
+  const deck = legacy?.deck ?? { y: deckY!, z: deckZ!, rise: look.body === 'hatch' ? 0.55 : 0.8 };
+  const spoiler = spoilerGeometry(look.spoiler, deck, color, dark);
+  if (model && look.spoiler === 'wing') {
+    const wing = loose('wing', 'rear');
+    wing.position.set(0, deck.y, deck.z);
+    addPart(modelWing, wing);
+  } else if (spoiler) {
     const wing = loose('wing', 'rear');
     add(spoiler.painted, gloss, wing);
     add(spoiler.trim, matte, wing);
   }
-  if (isCoupe) {
-    coupe('bumper', loose('bumper', 'front'));
-    coupe('mirrorLeft', loose('mirror', 'left'));
-    coupe('mirrorRight', loose('mirror', 'right'));
-  } else {
+  if (model) {
+    addPart(model.parts.bumper, loose('bumper', 'front'));
+    addPart(model.parts.mirrorLeft, loose('mirror', 'left'));
+    addPart(model.parts.mirrorRight, loose('mirror', 'right'));
+  } else if (legacy) {
+    const front = legacy.hull.at(-1)![0];
+    const { mirrors } = legacy;
     add(
       [
         box(1.74, 0.05, 0.4, 0, 0.2, front - 0.09, dark),
@@ -180,8 +187,8 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
       loose('bumper', 'front'),
     );
     // Local +X is the driver's left
-    add([box(0.2, 0.13, 0.12, 0.95, shape.mirrors.y, shape.mirrors.z, color)], gloss, loose('mirror', 'left'));
-    add([box(0.2, 0.13, 0.12, -0.95, shape.mirrors.y, shape.mirrors.z, color)], gloss, loose('mirror', 'right'));
+    add([box(0.2, 0.13, 0.12, 0.95, mirrors.y, mirrors.z, color)], gloss, loose('mirror', 'left'));
+    add([box(0.2, 0.13, 0.12, -0.95, mirrors.y, mirrors.z, color)], gloss, loose('mirror', 'right'));
   }
 
   // Nitro flames, with a bright core inside each
@@ -192,18 +199,22 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
   const flameMaterial = new MeshBasicMaterial({
     vertexColors: true, transparent: true, opacity: 0.9, blending: AdditiveBlending, depthWrite: false, fog: false,
   });
+  const [exhaustX, exhaustY, exhaustZ] = model?.exhaust ?? [0.42, 0.34, legacy!.hull[0][0] - 0.03];
+  /** The pipes of the muscle car end in front of the rear wheels and point outwards. */
+  const sideways = exhaustZ > -1.5;
   const flames = [-1, 1].map((s) => {
     const mesh = new Mesh(flame, flameMaterial);
-    mesh.position.set(s * (isCoupe ? 0.45 : 0.42), 0.34, back - 0.13);
+    mesh.position.set(s * exhaustX, exhaustY, exhaustZ - (sideways ? 0 : 0.08));
+    if (sideways) mesh.rotation.y = -s * 1.2;
     mesh.visible = false;
     root.add(mesh);
     return mesh;
   });
 
   // Wheels
-  // The coupe has real wheel arches, so its own wheel can be open between the spokes
-  const wheel = isCoupe && look.wheels === 'spoke'
-    ? merge([...coupeGeometry('wheel', 'rubber', 0x222327), ...coupeGeometry('wheel', 'rim', 0xd6d8da)])
+  // Model files have real wheel arches, so their wheel can be open between the spokes
+  const wheel = model && look.wheels === 'spoke'
+    ? merge([...unpack(modelWheel, 'rubber', 0x222327), ...unpack(modelWheel, 'rim', 0xd6d8da)])
     : wheelGeometry(look.wheels);
   const wheelMaterial = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.65 });
   const wheels = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([x, z]) => {

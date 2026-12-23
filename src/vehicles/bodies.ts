@@ -1,5 +1,5 @@
 import type { BufferGeometry } from 'three';
-import type { BodyId } from '../config/garage';
+import type { LegacyId } from '../config/garage';
 import { box, mirrored, type Section } from './shapes';
 
 type Point = [x: number, y: number, z: number];
@@ -19,8 +19,8 @@ export interface BodyShape {
   extras?: (color: number, dark: number) => { painted: BufferGeometry[]; trim: BufferGeometry[] };
 }
 
-export const bodyShapes: Record<BodyId, BodyShape> = {
-  coupe: {
+export const bodyShapes: Record<LegacyId, BodyShape> = {
+  'old-coupe': {
     hull: [
       [-2.15, 0.76, 0.86, 0.74, 0.38, 0.62, 0.86],
       [-1.9, 0.88, 0.94, 0.8, 0.26, 0.6, 0.94],
@@ -41,9 +41,9 @@ export const bodyShapes: Record<BodyId, BodyShape> = {
     pillars: [[[0.61, 1.3, 0.1], [0.72, 0.87, 0.95], 0.09], [[0.61, 1.29, -0.8], [0.7, 0.93, -1.45], 0.12], [[0.63, 1.3, -0.42], [0.76, 0.9, -0.48], 0.09]],
     headlights: 0.52,
     mirrors: { y: 0.99, z: 0.62 },
-    deck: { y: 1.03, z: -1.88, rise: 0.8 },
+    deck: { y: 0.92, z: -1.98, rise: 1 },
   },
-  hatch: {
+  'old-hatch': {
     hull: [
       [-2.02, 0.78, 0.88, 0.78, 0.36, 0.64, 0.98],
       [-1.75, 0.88, 0.95, 0.82, 0.26, 0.62, 1.0],
@@ -66,7 +66,7 @@ export const bodyShapes: Record<BodyId, BodyShape> = {
     mirrors: { y: 1.05, z: 0.68 },
     deck: { y: 1.4, z: -1.72, rise: 0.55 },
   },
-  muscle: {
+  'old-muscle': {
     hull: [
       [-2.22, 0.82, 0.9, 0.8, 0.4, 0.64, 0.9],
       [-1.98, 0.9, 0.96, 0.84, 0.28, 0.62, 0.97],
@@ -93,7 +93,7 @@ export const bodyShapes: Record<BodyId, BodyShape> = {
       trim: [box(0.46, 0.08, 0.02, 0, 0.96, 1.56, dark), box(1.0, 0.17, 0.05, 0, 0.64, 2.23, dark), ...mirrored((s) => box(0.09, 0.08, 1.1, s * 0.96, 0.3, 0, 0xa7abb0))],
     }),
   },
-  pickup: {
+  'old-pickup': {
     hull: [
       [-2.2, 0.84, 0.92, 0.88, 0.42, 0.66, 0.95],
       [-1.95, 0.9, 0.95, 0.89, 0.3, 0.64, 0.97],

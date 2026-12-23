@@ -1,4 +1,4 @@
-import { BODIES, PAINTS, SPOILERS, WHEELS, type CarLook } from '../config/garage';
+import { BODIES, isLegacy, LEGACY_BODIES, PAINTS, SPOILERS, WHEELS, type CarLook } from '../config/garage';
 import { toCss } from '../config/players';
 
 const template = `
@@ -14,6 +14,7 @@ const template = `
 export class GarageMenu {
   private readonly buttons: { button: HTMLButtonElement; matches(look: CarLook): boolean }[] = [];
   private look!: CarLook;
+  private showTab: (legacy: boolean) => void = () => {};
 
   constructor(root: HTMLElement, private readonly actions: { change(look: CarLook): void; close(): void }) {
     const holder = document.createElement('div');
@@ -39,8 +40,12 @@ export class GarageMenu {
       }
       set.append(legend, row);
       choices.append(set);
+      return { set, legend, row };
     };
-    group('Body', 'choices', BODIES.map(({ id, name }) => ({ name, change: { body: id } })));
+    const bodies = (list: readonly { id: CarLook['body']; name: string }[]) => list.map(({ id, name }) => ({ name, change: { body: id } }));
+    const modern = group('Body', 'choices', bodies(BODIES));
+    const legacy = group('Legacy body', 'choices', bodies(LEGACY_BODIES));
+    this.addTabs(modern, legacy);
     group('Colour', 'paints', [
       { name: 'Auto', change: { color: null } },
       ...PAINTS.map((color, i) => ({ name: PAINT_NAMES[i], change: { color }, css: toCss(color) })),
@@ -51,7 +56,34 @@ export class GarageMenu {
     root.append(...holder.children);
   }
 
+  /** Two tabs above the bodies. Switching tabs does not change the car. */
+  private addTabs(modern: { set: HTMLElement; row: HTMLElement }, legacy: { set: HTMLElement; row: HTMLElement }): void {
+    const tabs = document.createElement('div');
+    tabs.className = 'tabs';
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', 'Which cars to show');
+    const [first, second] = ['New', 'Legacy'].map((name, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = name;
+      button.addEventListener('click', () => this.showTab(i === 1));
+      tabs.append(button);
+      return button;
+    });
+    modern.set.insertBefore(tabs, modern.row);
+    // Both rows go in one place, and only one of them is visible
+    modern.set.append(legacy.row);
+    legacy.set.remove();
+    this.showTab = (old) => {
+      modern.row.hidden = old;
+      legacy.row.hidden = !old;
+      first.setAttribute('aria-pressed', String(!old));
+      second.setAttribute('aria-pressed', String(old));
+    };
+  }
+
   show(look: CarLook): void {
+    if (look.body !== this.look?.body) this.showTab(isLegacy(look.body));
     this.look = look;
     for (const { button, matches } of this.buttons) button.setAttribute('aria-pressed', String(matches(look)));
   }

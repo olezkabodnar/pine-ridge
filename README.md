@@ -61,7 +61,7 @@ Choose **Play online with friends**, then create a room and share its link or 4-
 
 ### Garage
 
-**Garage**, on the title screen and in a room, changes your car's body, colour, wheels and spoiler. Your choice is saved in the browser, and friends see it online. It only changes the looks: all cars drive the same. With the colour on Auto, your car gets the colour of your seat in the room. In Car Soccer, cars have the colour of their team.
+**Garage**, on the title screen and in a room, changes your car's body, colour, wheels and spoiler. The first cars of the game are under the Legacy tab. Your choice is saved in the browser, and friends see it online. It only changes the looks: all cars drive the same. With the colour on Auto, your car gets the colour of your seat in the room. In Car Soccer, cars have the colour of their team.
 
 ### Bots
 
@@ -154,7 +154,7 @@ tests/            Unit tests, including an autopilot that drives full laps
 ## Tuning
 
 - **Handling:** `src/config/car.ts`. For more drift, lower `grip` or `handbrakeGrip`; for tighter corners, raise `maxLateralAccel`. Nitro strength, duration and refill times are there too.
-- **Garage:** `src/config/garage.ts` lists the choices. Body shapes are in `src/vehicles/bodies.ts`, wheels and spoilers in `src/vehicles/carParts.ts`. The coupe is a model from Claude 3D Builds, stored in `src/vehicles/models/coupe.json`.
+- **Garage:** `src/config/garage.ts` lists the choices. The shapes of the Legacy cars are in `src/vehicles/bodies.ts`, wheels and spoilers in `src/vehicles/carParts.ts`. The new cars are models from Claude, stored in `src/vehicles/models/`; `scripts/pack-car.mjs` makes these files from a GLB.
 - **Bots:** `src/config/bots.ts` sets what each level can do.
 - **Championship:** `src/config/cup.ts` sets the points and lengths.
 - **Damage:** `src/config/damage.ts` sets how hard a hit must be and how much performance it costs, when parts fall off and how fast the pits repair.

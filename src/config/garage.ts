@@ -7,6 +7,13 @@ export const BODIES = [
   { id: 'muscle', name: 'Muscle' },
   { id: 'pickup', name: 'Pickup' },
 ] as const;
+/** The first cars of the game, which were made in code. */
+export const LEGACY_BODIES = [
+  { id: 'old-coupe', name: 'Coupe' },
+  { id: 'old-hatch', name: 'Hatchback' },
+  { id: 'old-muscle', name: 'Muscle' },
+  { id: 'old-pickup', name: 'Pickup' },
+] as const;
 export const WHEELS = [
   { id: 'spoke', name: 'Five-spoke' },
   { id: 'mesh', name: 'Gold mesh' },
@@ -21,7 +28,11 @@ export const SPOILERS = [
 ] as const;
 export const PAINTS = [...PLAYER_COLORS, 0x27b0ad, 0x9ac23c, 0xa81f2e, 0x1f3468];
 
-export type BodyId = (typeof BODIES)[number]['id'];
+export type ModelId = (typeof BODIES)[number]['id'];
+export type LegacyId = (typeof LEGACY_BODIES)[number]['id'];
+export type BodyId = ModelId | LegacyId;
+
+export const isLegacy = (id: BodyId): id is LegacyId => LEGACY_BODIES.some((b) => b.id === id);
 export type WheelId = (typeof WHEELS)[number]['id'];
 export type SpoilerId = (typeof SPOILERS)[number]['id'];
 
@@ -40,7 +51,7 @@ export function cleanLook(value: unknown): CarLook {
   const v = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
   const pick = <T extends { id: string }>(list: readonly T[], id: unknown): T['id'] => (list.find((o) => o.id === id) ?? list[0]).id;
   return {
-    body: pick(BODIES, v.body), wheels: pick(WHEELS, v.wheels), spoiler: pick(SPOILERS, v.spoiler),
+    body: pick([...BODIES, ...LEGACY_BODIES], v.body), wheels: pick(WHEELS, v.wheels), spoiler: pick(SPOILERS, v.spoiler),
     color: PAINTS.includes(v.color as number) ? (v.color as number) : null,
   };
 }

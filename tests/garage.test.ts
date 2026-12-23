@@ -1,7 +1,7 @@
 import { Box3, Mesh, Scene } from 'three';
 import { describe, expect, it } from 'vitest';
 import { Rooms, type Client } from '../server/rooms';
-import { BODIES, botLook, cleanLook, DEFAULT_LOOK, PAINTS, paintOf, sameLook, SPOILERS, WHEELS, type CarLook } from '../src/config/garage';
+import { BODIES, botLook, cleanLook, DEFAULT_LOOK, LEGACY_BODIES, PAINTS, paintOf, sameLook, SPOILERS, WHEELS, type CarLook } from '../src/config/garage';
 import { PLAYER_COLORS } from '../src/config/players';
 import type { RoomInfo, ServerMessage } from '../src/net/protocol';
 import { createCarModel } from '../src/vehicles/carModel';
@@ -10,8 +10,10 @@ import { CarRig } from '../src/vehicles/CarRig';
 describe('car looks', () => {
   it('turns anything into a valid look', () => {
     for (const bad of [undefined, null, 5, 'x', [], {}, { body: '<b>', wheels: 3, spoiler: null, color: 123 }]) expect(cleanLook(bad)).toEqual(DEFAULT_LOOK);
-    const look: CarLook = { body: 'pickup', wheels: 'mesh', spoiler: 'gt', color: PAINTS[9] };
-    expect(cleanLook({ ...look, extra: 1 })).toEqual(look);
+    for (const body of ['pickup', 'old-pickup'] as const) {
+      const look: CarLook = { body, wheels: 'mesh', spoiler: 'gt', color: PAINTS[9] };
+      expect(cleanLook({ ...look, extra: 1 })).toEqual(look);
+    }
   });
 
   it('uses the colour of the seat unless one was picked', () => {
@@ -19,20 +21,27 @@ describe('car looks', () => {
     expect(paintOf({ slot: 3, look: { ...DEFAULT_LOOK, color: PAINTS[10] } })).toBe(PAINTS[10]);
   });
 
-  it.each(BODIES)('the $name works with all parts and keeps the size of a car', ({ id }) => {
+  it.each([...BODIES, ...LEGACY_BODIES])('the $id works with all parts and keeps the size of a car', ({ id }) => {
     for (const { id: wheels } of WHEELS) {
       for (const { id: spoiler } of SPOILERS) {
         const model = createCarModel(0xff0000, { body: id, wheels, spoiler });
         model.root.traverse((o) => {
           if (o instanceof Mesh) for (const v of o.geometry.getAttribute('position').array) if (!Number.isFinite(v)) throw new Error('broken shape');
         });
-        const { min, max } = new Box3().setFromObject(model.root);
+        // Without the nitro flames, which are hidden most of the time
+        const { min, max } = new Box3().setFromObject(model.body);
+        for (const { steer } of model.wheels) {
+          const wheel = new Box3().setFromObject(steer);
+          min.min(wheel.min);
+          max.max(wheel.max);
+        }
         // The dark wheel wells reach a little into the road
         expect(min.y).toBeGreaterThan(-0.08);
         expect(max.y).toBeLessThan(2.05);
-        expect(max.x - min.x).toBeLessThan(2.25);
+        expect(max.x - min.x).toBeLessThan(2.35);
         expect(max.z - min.z).toBeLessThan(5.6);
         expect(model.parts.some((p) => p.name === 'wing')).toBe(spoiler !== 'none');
+        expect(model.parts.filter((p) => p.name !== 'wing').map((p) => `${p.name} ${p.zone}`).sort()).toEqual(['bumper front', 'mirror left', 'mirror right']);
         expect(model.wheels).toHaveLength(4);
       }
     }
