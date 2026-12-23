@@ -1,6 +1,7 @@
 import { Color, Mesh, MeshStandardMaterial } from 'three';
 import { MeshBuilder } from '../core/geometry';
 import { createRandom, lerp, smoothstep } from '../core/math';
+import type { Stunts } from '../config/stunts';
 import { THEMES } from './themes';
 import type { TrackPath } from './TrackPath';
 
@@ -41,13 +42,38 @@ export function createTerrain(path: TrackPath): Terrain {
       const d2 = (s.x - x) ** 2 + (s.z - z) ** 2;
       const w = 1 / (d2 + 4) ** 2;
       nearest = Math.min(nearest, d2);
-      sum += s.y * w;
+      sum += s.base * w;
       weights += w;
     }
     return { distance: Math.sqrt(nearest), height: sum / weights };
   };
 
+  const { stunts } = path.config;
+  /** An island in the sea, with a volcano, and pools under the jumps. */
+  const islandHeight = (x: number, z: number, volcano: Stunts['volcano']) => {
+    const t = nearTrack(x, z);
+    const land = t.height - 1.3 + Math.max(0, 4 + hills(x, z) * 0.7) * smoothstep(27, 60, t.distance);
+    let height = lerp(land, -14, smoothstep(72, 150, t.distance));
+    for (const gap of path.gaps) {
+      const p = path.pointAt((gap.from + gap.to) / 2, 0);
+      const [dx, dz] = [x - p.x, z - p.z];
+      const along = Math.abs(dx * p.tx + dz * p.tz);
+      const across = Math.abs(dx * p.tz - dz * p.tx);
+      const half = (gap.to - gap.from) / 2;
+      const wide = gap.over === 'sharks' ? 120 : 34;
+      height = lerp(-9, height, Math.max(smoothstep(half - 1, half + 13, along), smoothstep(wide, wide + 16, across)));
+    }
+    const { radius, crater } = volcano;
+    const d = Math.hypot(x - volcano.x, z - volcano.z);
+    if (d > radius) return height;
+    const ridge = 1 + Math.sin(Math.atan2(z - volcano.z, x - volcano.x) * 9) * 0.05;
+    const cone = volcano.height * ((radius - Math.max(d, crater)) / (radius - crater)) ** 1.55 * ridge;
+    // Hollow at the top
+    return Math.max(height, cone - 4 - 16 * (1 - smoothstep(0, crater, d)));
+  };
+
   const sampleHeight = (x: number, z: number) => {
+    if (stunts) return islandHeight(x, z, stunts.volcano);
     const t = nearTrack(x, z);
     const wild = t.height + (5 + hills(x, z)) * land.hills + ridges(x, z) * land.mountains * smoothstep(110, 420, t.distance);
     return lerp(t.height - 1.3, wild, smoothstep(26, 95, t.distance));
@@ -75,7 +101,7 @@ export function createTerrain(path: TrackPath): Terrain {
   const shade = (a: number[], b: number[], c: number[]) => {
     const y = (a[1] + b[1] + c[1]) / 3;
     const steep = (Math.max(a[1], b[1], c[1]) - Math.min(a[1], b[1], c[1])) / CELL;
-    const color = palette.low.clone().lerp(palette.high, smoothstep(5, 32, y) * 0.8);
+    const color = palette.low.clone().lerp(palette.high, smoothstep(...(land.highLine ?? [5, 32]), y) * 0.8);
     color.lerp(palette.rock, smoothstep(0.55, 1, steep + smoothstep(45, 100, y) * 0.5));
     color.lerp(palette.peak, smoothstep(land.peakLine[0], land.peakLine[1], y));
     return color.multiplyScalar(0.93 + random() * 0.14);

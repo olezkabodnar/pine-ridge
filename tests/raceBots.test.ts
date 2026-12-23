@@ -50,7 +50,7 @@ describe('race bots', { timeout: 30_000 }, () => {
     const { bots } = race(TRACKS[0], 'normal', 1, 1, false);
     const [old] = bots.bots;
     const next = new RaceBots(path, 3, 'normal', false, { onItem: () => {}, onFinish: () => {} });
-    next.add('b0', 0, { car: { ...old.sim.car }, damage: old.sim.damage, progress: old.progress });
+    next.add('b0', 0, { car: { ...old.sim.car }, damage: old.sim.damage, progress: old.progress, clock: old.sim.clock });
     next.step(STEP, [], ['b0']);
     const moved = next.bots[0].progress - old.progress;
     expect(moved).toBeGreaterThan(0);

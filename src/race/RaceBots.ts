@@ -19,7 +19,7 @@ interface RaceBot {
 }
 
 /** A place in the race to continue from, when another player's game takes over the bots. */
-export interface BotState { car: CarState; damage: Damage; progress: number }
+export interface BotState { car: CarState; damage: Damage; progress: number; clock: number }
 
 export interface BotEvents {
   onItem(id: string, event: ItemEvent): void;
@@ -41,6 +41,7 @@ export class RaceBots {
     if (from) {
       Object.assign(sim.car, from.car);
       sim.projection = this.path.project(sim.car.x, sim.car.z);
+      sim.clock = from.clock;
       sim.damage = from.damage;
     }
     this.bots.push({

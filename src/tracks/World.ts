@@ -22,7 +22,11 @@ export class World {
     this.group.add(terrain.mesh, createTrackMesh(this.path), this.scenery.group);
   }
 
-  update(dt: number): void {
-    this.scenery.update(dt);
+  update(dt: number, clock: number): void {
+    this.scenery.update(dt, clock);
+  }
+
+  splash(x: number, z: number, into: 'sharks' | 'lava', y?: number): void {
+    this.scenery.splash?.(x, z, into, y);
   }
 }

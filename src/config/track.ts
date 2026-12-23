@@ -1,6 +1,7 @@
 import { circuit, type TrackPoint } from './circuit';
+import type { Stunts } from './stunts';
 
-export type ThemeName = 'forest' | 'city' | 'snow';
+export type ThemeName = 'forest' | 'city' | 'snow' | 'stunt';
 
 export interface TrackConfig {
   id: string;
@@ -19,6 +20,7 @@ export interface TrackConfig {
   sectors: number;
   /** Paved lane on the right-hand verge. Distances are in metres from the start line. */
   pit: { laneFrom: number; laneTo: number; boxFrom: number; boxTo: number; speedLimit: number };
+  stunts?: Stunts;
 }
 
 export const pineRidge: TrackConfig = {
@@ -110,6 +112,47 @@ export const frostpeak: TrackConfig = {
   pit: { laneFrom: -40, laneTo: 56, boxFrom: 6, boxTo: 34, speedLimit: 8.34 },
 };
 
-export const TRACKS = [pineRidge, neonHarbor, frostpeak];
+export const volcanoBay: TrackConfig = {
+  id: 'volcano-bay',
+  name: 'Volcano Bay',
+  tagline: 'Loop, sharks and lava',
+  theme: 'stunt',
+  surface: { cornering: 1.08, grip: 1.1 },
+  points: circuit([
+    [0, 260, 55, 0],
+    [430, 260, 60, 0],
+    [430, -90, 50, 0],
+    [300, -90, 40, 2],
+    [300, -230, 45, 6],
+    [170, -230, 40, 8],
+    [170, -110, 40, 6],
+    [85, -110, 35, 4],
+    [85, -230, 40, 1],
+    [0, -230, 40, 0],
+  ]),
+  roadHalfWidth: 7,
+  barrierOffset: 12,
+  sectors: 3,
+  pit: { laneFrom: -40, laneTo: 56, boxFrom: 6, boxTo: 34, speedLimit: 8.34 },
+  stunts: {
+    boosts: [
+      { at: 84, side: 0 },
+      { at: 312, side: -3.4 }, { at: 312, side: 3.4 }, { at: 326, side: 0 },
+      { at: 692, side: -3.4 }, { at: 692, side: 3.4 }, { at: 706, side: 0 },
+      { at: -120, side: -3.6 }, { at: -98, side: 3.6 },
+    ],
+    jumps: [{ at: 366, over: 'sharks' }, { at: 746, over: 'lava' }],
+    loop: { at: 104 },
+    bombs: [
+      { at: 530, side: -2.5, every: 7, first: 9 }, { at: 552, side: 3, every: 7, first: 11.5 },
+      { at: 868, side: 2.5, every: 6, first: 8 },
+      { at: 1010, side: -2.5, every: 6.5, first: 6 }, { at: 1130, side: 2.5, every: 7.5, first: 10 },
+      { at: 1395, side: 0, every: 6, first: 7 },
+    ],
+    volcano: { x: 205, z: 75, radius: 135, height: 105, crater: 20 },
+  },
+};
+
+export const TRACKS = [pineRidge, neonHarbor, frostpeak, volcanoBay];
 
 export const findTrack = (id: unknown): TrackConfig | undefined => TRACKS.find((t) => t.id === id);

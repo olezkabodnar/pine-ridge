@@ -59,7 +59,7 @@ export class ItemField {
   constructor(path: TrackPath, private readonly me: string, private readonly random: () => number = Math.random) {
     this.boxes = cfg.rows.flatMap((row, i) =>
       row.map(([right, along, kind = 'yellow']) => {
-        const { x, y, z } = path.pointAt(rowDistance(i, path.length) + along, right);
+        const { x, y, z } = path.pointAt(path.plainRoad(rowDistance(i, path.length), 10) + along, right);
         return { x, y, z, kind, returnsIn: 0 };
       }),
     );
@@ -85,7 +85,7 @@ export class ItemField {
     for (const [id, trap] of this.traps) {
       const radius = trap.kind === 'oil' ? cfg.oilRadius : cfg.mineRadius;
       // Ghosts leave traps in place for the next car
-      if (car.ghost > 0 || !near(trap, radius) || (trap.owner === this.me && trap.age < cfg.armTime)) continue;
+      if (car.ghost > 0 || car.y > 1.5 || !near(trap, radius) || (trap.owner === this.me && trap.age < cfg.armTime)) continue;
       this.traps.delete(id);
       this.hitCar(car, trap.kind, trap.owner, result, id);
     }

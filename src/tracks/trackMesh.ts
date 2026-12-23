@@ -3,6 +3,7 @@ import {
 } from 'three';
 import { MeshBuilder } from '../core/geometry';
 import { createRandom } from '../core/math';
+import { createStuntRoad } from './stuntRoad';
 import { THEMES } from './themes';
 import type { TrackPath, TrackSample } from './TrackPath';
 
@@ -10,18 +11,30 @@ import type { TrackPath, TrackSample } from './TrackPath';
 export const VERGE_MARGIN = 5;
 const CURB_CURVATURE = 1 / 110;
 
-type Edge = { offset: number; y: number };
+/** A value along the track, or the same everywhere. */
+type Along = number | ((index: number) => number);
+type Edge = { offset: Along; y: Along };
 
-const point = (s: TrackSample, e: Edge) => [s.x + s.rx * e.offset, s.y + e.y, s.z + s.rz * e.offset];
+const valueAt = (v: Along, index: number) => (typeof v === 'number' ? v : v(index));
+const point = (s: TrackSample, i: number, e: Edge) => {
+  const offset = valueAt(e.offset, i);
+  return [s.x + s.rx * offset, s.y + valueAt(e.y, i), s.z + s.rz * offset];
+};
+
+/** No normal road here: a jump, or the loop, which has a mesh of its own. */
+const isMissing = (path: TrackPath, index: number) => {
+  const middle = (index + 0.5) * path.spacing;
+  return path.gapAt(middle) !== null || path.inLoop(middle);
+};
 
 /** Builds a strip that follows the track between two edges. `color` may return null to leave a gap. */
 function strip(path: TrackPath, left: Edge, right: Edge, color: (index: number) => Color | null): BufferGeometry {
   const mesh = new MeshBuilder();
   path.samples.forEach((s, i) => {
     const c = color(i);
-    if (!c) return;
+    if (!c || isMissing(path, i)) return;
     const next = path.at(i + 1);
-    mesh.quad(point(s, left), point(s, right), point(next, right), point(next, left), c);
+    mesh.quad(point(s, i, left), point(s, i, right), point(next, i + 1, right), point(next, i + 1, left), c);
   });
   return mesh.build();
 }
@@ -61,12 +74,17 @@ export function createTrackMesh(path: TrackPath): Group {
   // Grass verges with mown stripes
   const grass = road.verge.map((c) => new Color(c));
   const outer = barrierOffset + VERGE_MARGIN;
-  const stripe = (i: number) => grass[Math.floor(i / 5) % 2];
+  const plastic = new Color(road.edge ?? 0);
+  /** Ramps are plastic all the way across. */
+  const raised = (i: number) => path.at(i).y - path.at(i).base;
+  const stripe = (i: number) => (Math.max(raised(i), raised(i + 1)) > 0.05 ? plastic : grass[Math.floor(i / 5) % 2]);
+  // Reaches down to the ground beside ramps
+  const skirt = (i: number) => -4 - raised(i) * 2.4;
   add(strip(path, { offset: -outer, y: 0 }, { offset: -half, y: 0 }, stripe));
   add(strip(path, { offset: half, y: 0 }, { offset: barrierOffset, y: 0 }, (i) => (inLane(i) ? null : stripe(i))));
   add(strip(path, { offset: barrierOffset, y: 0 }, { offset: outer, y: 0 }, stripe));
-  add(strip(path, { offset: -outer - 5, y: -4 }, { offset: -outer, y: 0 }, stripe));
-  add(strip(path, { offset: outer, y: 0 }, { offset: outer + 5, y: -4 }, stripe));
+  add(strip(path, { offset: -outer - 5, y: skirt }, { offset: -outer, y: 0 }, stripe));
+  add(strip(path, { offset: outer, y: 0 }, { offset: outer + 5, y: skirt }, stripe));
 
   // Pit lane, with a painted box where cars are repaired
   const laneShades = road.lane.map((c) => new Color(c));
@@ -76,6 +94,13 @@ export function createTrackMesh(path: TrackPath): Group {
   add(strip(path, { offset: half + 0.5, y: 0.01 }, { offset: barrierOffset - 0.5, y: 0.01 }, (i) => (inBox(i) ? boxPaint[i % 2] : null)), 1);
   for (const offset of [half + 0.5, barrierOffset - 0.7]) {
     add(strip(path, { offset, y: 0.015 }, { offset: offset + 0.2, y: 0.015 }, (i) => (inBox(i) ? boxEdge : null)), 2);
+  }
+
+  // Raised edges of a toy track. They leave room for the pit lane.
+  if (road.edge !== undefined) {
+    const edge = (i: number) => (between(i, pit.laneFrom, pit.laneTo) ? null : plastic);
+    add(strip(path, { offset: -half - 0.5, y: 0.03 }, { offset: -half + 0.3, y: 0.1 }, () => plastic), 1);
+    add(strip(path, { offset: half - 0.3, y: 0.1 }, { offset: half + 0.5, y: 0.03 }, edge), 1);
   }
 
   // Painted lines
@@ -98,10 +123,11 @@ export function createTrackMesh(path: TrackPath): Group {
   const steel = new Color(road.rail);
   const accent = new Color(road.railAccent);
   for (const side of [-1, 1]) {
-    const offset = side * barrierOffset;
+    const offset = (i: number) => side * path.barrierAt(i * path.spacing);
+    const outside = (i: number) => offset(i) + side * 0.06;
     const beam = (i: number) => (Math.floor(i / 8) % 4 === 0 ? accent : steel);
-    add(strip(path, { offset, y: 0.62 }, { offset: offset + side * 0.06, y: 0.95 }, beam), 0, true, 0.5);
-    add(strip(path, { offset, y: 0.22 }, { offset: offset + side * 0.06, y: 0.52 }, () => steel), 0, true, 0.5);
+    add(strip(path, { offset, y: 0.62 }, { offset: outside, y: 0.95 }, beam), 0, true, 0.5);
+    add(strip(path, { offset, y: 0.22 }, { offset: outside, y: 0.52 }, () => steel), 0, true, 0.5);
   }
   const every = 2;
   const perSide = Math.floor(path.samples.length / every);
@@ -112,15 +138,18 @@ export function createTrackMesh(path: TrackPath): Group {
   );
   const matrix = new Matrix4();
   for (let i = 0; i < perSide * 2; i++) {
-    const s = path.at((i % perSide) * every);
-    const offset = (i < perSide ? -1 : 1) * (barrierOffset + 0.14);
+    const index = (i % perSide) * every;
+    const s = path.at(index);
+    const offset = (i < perSide ? -1 : 1) * (path.barrierAt(index * path.spacing) + 0.14);
     matrix.makeRotationY(Math.atan2(s.tx, s.tz)).setPosition(s.x + s.rx * offset, s.y + 0.45, s.z + s.rz * offset);
+    if (isMissing(path, index)) matrix.makeScale(0, 0, 0);
     posts.setMatrixAt(i, matrix);
   }
   posts.castShadow = true;
   posts.frustumCulled = false;
   group.add(posts);
 
+  if (path.config.stunts) group.add(createStuntRoad(path));
   if (road.glow) group.add(createRailGlow(path, road.glow));
   group.add(createStartLine(path));
   return group;

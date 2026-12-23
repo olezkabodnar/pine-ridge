@@ -1,10 +1,11 @@
-import { Quaternion, Vector3, type Scene } from 'three';
+import { Matrix4, Quaternion, Vector3, type Scene } from 'three';
 import { angleDelta, clamp, damp, lerp } from '../core/math';
 import { localVelocity, type CarState, type Controls } from '../physics/carPhysics';
 import type { CarLook } from '../config/garage';
 import { createCarModel, disposeCarModel, type CarModel } from './carModel';
 import { WHEEL_RADIUS } from './carParts';
 import type { Damage } from '../physics/damage';
+import type { LoopFrame } from '../tracks/loop';
 import { Debris } from './Debris';
 import { createDents } from './dents';
 
@@ -13,11 +14,14 @@ export interface CarPose {
   y: number;
   z: number;
   heading: number;
+  /** Set while the car is on a loop, where `heading` alone does not say which way it points. */
+  loop: { forward: Vector3; up: Vector3 } | null;
 }
 
 /** What a car drives on: a track, or the flat pitch. */
 export interface Ground {
-  project(x: number, z: number, near?: number): { height: number; grade: number; tx: number; tz: number };
+  project(x: number, z: number, near?: number): { height: number; grade: number; tx: number; tz: number; distance?: number; lateral?: number };
+  loopFrame?(at: { distance: number; lateral: number }): LoopFrame | null;
 }
 
 const FLIP_TIME = 0.5;
@@ -28,11 +32,12 @@ export class CarView {
   model: CarModel;
   readonly debris: Debris;
   private dent: (damage: Damage) => void;
-  readonly pose: CarPose = { x: 0, y: 0, z: 0, heading: 0 };
+  readonly pose: CarPose = { x: 0, y: 0, z: 0, heading: 0, loop: null };
   /** Which way the roof points, smoothed. */
   private readonly up = UP.clone();
   private readonly wanted = new Vector3();
   private readonly lean = new Quaternion();
+  private readonly basis = new Matrix4();
   private pitch = 0;
   private roll = 0;
   private lastForward = 0;
@@ -76,6 +81,19 @@ export class CarView {
     }
   }
 
+  /** Moves the pose from the flat road of the simulation to the loop, if the car is on it. */
+  private onLoop(ground: ReturnType<Ground['project']>, heading: number): CarPose['loop'] {
+    const { distance, lateral } = ground;
+    if (distance === undefined || lateral === undefined) return null;
+    const frame = this.path.loopFrame?.({ distance, lateral });
+    if (!frame) return null;
+    const angle = heading - Math.atan2(ground.tx, ground.tz);
+    const { position, forward: f, right: r, up } = frame;
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    Object.assign(this.pose, position);
+    return { forward: new Vector3(f.x * cos - r.x * sin, f.y * cos - r.y * sin, f.z * cos - r.z * sin).normalize(), up: new Vector3(up.x, up.y, up.z) };
+  }
+
   /** `trackIndex` is the nearest track sample, if known. */
   update(
     previous: CarState, current: CarState, blend: number, trackIndex: number | undefined,
@@ -100,12 +118,18 @@ export class CarView {
       -Math.atan(ground.grade * (-cos * ground.tx + sin * ground.tz)),
     );
 
+    p.loop = this.onLoop(ground, p.heading);
+    if (p.loop) {
+      root.position.set(p.x, p.y, p.z);
+      root.quaternion.setFromRotationMatrix(this.basis.makeBasis(new Vector3().crossVectors(p.loop.up, p.loop.forward), p.loop.up, p.loop.forward));
+    }
+
     if (current.stun > 0 || this.spin > 0) {
       const turns = Math.floor(this.spin / (Math.PI * 2));
       this.spin += 11 * dt;
       // Once the spin is over, stop as soon as the car faces forward again
       if (current.stun <= 0 && Math.floor(this.spin / (Math.PI * 2)) > turns) this.spin = 0;
-      root.rotation.y += this.spin;
+      root.rotateY(this.spin);
     }
 
     if (current.air) root.rotation.x -= clamp(current.vy * 0.022, -0.3, 0.45);

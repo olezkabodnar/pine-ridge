@@ -1,7 +1,8 @@
 import type { BotSkill } from '../config/bots';
 import { carConfig } from '../config/car';
 import { itemConfig, type HeldItem } from '../config/items';
-import { angleDelta, clamp, damp, lerp } from '../core/math';
+import { stuntConfig } from '../config/stunts';
+import { angleDelta, clamp, damp, lerp, mod } from '../core/math';
 import type { ItemField } from '../items/ItemField';
 import { localVelocity, noControls, type CarState, type Controls } from '../physics/carPhysics';
 import { ZONES } from '../physics/damage';
@@ -44,7 +45,8 @@ export class RacingDriver {
 
     // Fastest speed from which every bend ahead can still be made
     const grip = carConfig.maxLateralAccel * path.config.surface.cornering * skill.cornering;
-    let limit = carConfig.topSpeed * skill.topSpeed;
+    const cruise = carConfig.topSpeed * skill.topSpeed;
+    let limit = Infinity;
     let sharpest = 0;
     for (let d = 0; d < LOOK_AHEAD; d += path.spacing) {
       const bend = Math.abs(path.at(projection.index + Math.round(d / path.spacing)).curvature);
@@ -53,7 +55,8 @@ export class RacingDriver {
     }
     const straight = sharpest < 1 / 220 && Math.abs(error) < 0.12;
     const nitro = straight && (car.nitroActive ? car.nitro > 0.05 : car.nitro > skill.nitroFrom);
-    return { throttle: speed < limit || nitro ? 1 : 0, brake: speed > limit + 1.5 && !nitro ? 1 : 0, steer, handbrake: false, nitro };
+    // Faster than it likes to go, for example after a boost pad, it only rolls
+    return { throttle: speed < Math.min(limit, cruise) || nitro ? 1 : 0, brake: speed > limit + 1.5 && !nitro ? 1 : 0, steer, handbrake: false, nitro };
   }
 
   /** Returns the slot to use now, or null. */
@@ -66,7 +69,10 @@ export class RacingDriver {
     this.useIn -= dt;
     if (this.useIn > 0 || sim.car.stun > 0) return null;
     const slot = items.held.findIndex((item) => item !== null && this.isUseful(item, sim, items, rivals, leading));
-    return slot < 0 ? null : slot;
+    if (slot >= 0) return slot;
+    // Looking for cars behind takes time, so it is not done every step
+    this.useIn = 0.25;
+    return null;
   }
 
   private isUseful(item: HeldItem, sim: CarSimulation, items: ItemField, rivals: readonly CarState[], leading: boolean): boolean {
@@ -79,7 +85,7 @@ export class RacingDriver {
         return ZONES.some((zone) => damage[zone] > 0.2);
       case 'oil':
       case 'mine':
-        return rivals.some((r) => gap(r) < -5 && gap(r) > -45);
+        return rivals.some((r) => Math.hypot(r.x - car.x, r.z - car.z) < 45 && gap(r) < -5 && gap(r) > -45);
       case 'emp':
         return rivals.some((r) => Math.hypot(r.x - car.x, r.z - car.z) < itemConfig.empRadius * 0.8);
       case 'shield':
@@ -110,6 +116,14 @@ export class RacingDriver {
       });
     }
 
+    const { stunts } = path.config;
+    let nearestPad = 70;
+    for (const pad of stunts?.boosts ?? []) {
+      const d = ahead(mod(pad.at, path.length));
+      const effort = d + Math.abs(pad.side - projection.lateral) * 3;
+      if (d > 0 && effort < nearestPad) [nearestPad, side] = [effort, pad.side];
+    }
+
     /** Passes something at `at` on the side with more room. */
     const pass = (at: number, room: number) => {
       if (Math.abs(side - at) > room) return;
@@ -129,13 +143,24 @@ export class RacingDriver {
         if (forward > 0 && forward < 45) pass(projection.lateral - dx * projection.tz + dz * projection.tx, 3.8);
       }
     }
+    if (this.skill.avoidsTraps) {
+      const { radius, danger } = stuntConfig.bomb;
+      for (const bomb of stunts?.bombs ?? []) {
+        const d = ahead(bomb.at);
+        if (d < -2 || d > 60) continue;
+        // Will it land while the car is there?
+        const arrival = sim.clock + Math.max(0, d) / Math.max(speed, 10) - bomb.first;
+        const phase = mod(arrival + 0.4, bomb.every);
+        if (arrival > -0.4 && phase < danger + 0.8) pass(bomb.side, radius + 1);
+      }
+    }
     return clamp(side, -MAX_SIDE, MAX_SIDE);
   }
 
   /** Backs away from rails. If that keeps failing, puts the car back on the road. Returns true while reversing. */
   private recover(sim: CarSimulation, speed: number, dt: number): boolean {
     const { car, path, projection } = sim;
-    if (car.stun > 0) return false;
+    if (car.stun > 0 || car.air) return false;
     const slow = Math.abs(speed) < 3;
     this.lostFor = slow || this.reverseFor > 0 ? this.lostFor + dt : Math.max(0, this.lostFor - dt);
     if (this.lostFor > 6) {

@@ -3,6 +3,8 @@ import { angleDelta, clamp, damp, lerp } from '../core/math';
 import type { CarState } from '../physics/carPhysics';
 import type { CarPose } from '../vehicles/CarView';
 
+const UP = new Vector3(0, 1, 0);
+
 /** Follows behind the car, and circles it on the title screen. */
 export class ChaseCamera {
   private angle = 0;
@@ -11,11 +13,16 @@ export class ChaseCamera {
   private boost = 0;
   private orbit = 2.5;
   private readonly target = new Vector3();
+  private readonly up = new Vector3(0, 1, 0);
+  private readonly forward = new Vector3();
+  private looping = false;
 
   constructor(private readonly camera: PerspectiveCamera) {}
 
   /** Jumps straight to its place behind the car. */
-  snap(pose: CarPose): void {
+  snap(pose: Pick<CarPose, 'y' | 'heading'>): void {
+    this.up.set(0, 1, 0);
+    this.looping = false;
     this.angle = pose.heading;
     this.height = pose.y;
     this.shake = 0;
@@ -32,7 +39,9 @@ export class ChaseCamera {
     // Look partly along the direction of travel, so slides are visible.
     const travel = movingForward ? angleDelta(pose.heading, Math.atan2(car.vx, car.vz)) : 0;
     this.angle += angleDelta(this.angle, pose.heading + travel * 0.6) * damp(6.5, dt);
-    this.height += (pose.y - this.height) * damp(12, dt);
+    // Stays above the water when the car goes under
+    const y = pose.y - Math.min(0, car.y);
+    this.height += (y - this.height) * damp(12, dt);
     this.shake *= Math.exp(-7 * dt);
 
     const pace = clamp(speed / 60, 0, 1);
@@ -41,17 +50,39 @@ export class ChaseCamera {
     const wobble = () => (Math.random() - 0.5) * this.shake;
     const sin = Math.sin(this.angle);
     const cos = Math.cos(this.angle);
+    if (pose.loop) return this.followLoop(pose, pose.loop, distance, pace);
+    if (this.looping) this.height = y;
+    this.looping = false;
+    this.camera.up.copy(this.up.lerp(UP, damp(10, dt)).normalize());
     this.camera.position.set(
       pose.x - sin * distance + wobble(),
       this.height + lerp(2.35, 2.1, pace) + wobble(),
       pose.z - cos * distance + wobble(),
     );
-    this.target.set(pose.x + sin * 4, pose.y + 1.05, pose.z + cos * 4);
+    this.target.set(pose.x + sin * 4, y + 1.05, pose.z + cos * 4);
+    this.camera.lookAt(this.target);
+    this.setFov(lerp(58, 76, pace * pace) + this.boost * 9);
+  }
+
+  /** Rolls over together with the car. */
+  private followLoop(pose: CarPose, loop: NonNullable<CarPose['loop']>, distance: number, pace: number): void {
+    // The steps of the loop are smooth already, so only the way in needs blending
+    if (!this.looping) {
+      this.forward.set(Math.sin(this.angle), 0, Math.cos(this.angle));
+      this.looping = true;
+    }
+    this.forward.lerp(loop.forward, 0.25).normalize();
+    this.up.lerp(loop.up, 0.25).normalize();
+    const { x, y, z } = pose;
+    this.camera.position.set(x, y, z).addScaledVector(this.forward, -distance).addScaledVector(this.up, 2.9);
+    this.target.set(x, y, z).addScaledVector(loop.forward, 4).addScaledVector(loop.up, 1.3);
+    this.camera.up.copy(this.up);
     this.camera.lookAt(this.target);
     this.setFov(lerp(58, 76, pace * pace) + this.boost * 9);
   }
 
   showcase(pose: CarPose, dt: number): void {
+    this.camera.up.copy(this.up.copy(UP));
     this.orbit += dt * 0.16;
     this.camera.position.set(pose.x + Math.sin(this.orbit) * 6.4, pose.y + 1.7, pose.z + Math.cos(this.orbit) * 6.4);
     this.target.set(pose.x, pose.y + 0.75, pose.z);

@@ -51,7 +51,7 @@ export interface KeepOut { x: number; z: number; radius: number }
 /** Places many copies of one shape at random, away from the track. */
 export function scatter(
   terrain: Terrain, geometry: BufferGeometry, count: number, seed: number, keepOut: KeepOut[],
-  options: { near: number; far: number; minScale: number; maxScale: number; sink: number; maxHeight: number; clump: number; material?: Material },
+  options: { near: number; far: number; minScale: number; maxScale: number; sink: number; maxHeight: number; clump: number; material?: Material; minHeight?: number },
 ): InstancedMesh {
   const random = createRandom(seed);
   const mesh = new InstancedMesh(geometry, options.material ?? flat(), count);
@@ -66,7 +66,7 @@ export function scatter(
     if (d < options.near || d > options.far) continue;
     if (keepOut.some((k) => Math.hypot(k.x - x, k.z - z) < k.radius)) continue;
     const y = terrain.heightAt(x, z);
-    if (y > options.maxHeight) continue;
+    if (y > options.maxHeight || y < (options.minHeight ?? -Infinity)) continue;
     const scale = lerp(options.minScale, options.maxScale, random());
     item.position.set(x, y - options.sink, z);
     item.rotation.y = random() * Math.PI * 2;

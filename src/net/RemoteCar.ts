@@ -64,7 +64,8 @@ export class RemoteCar {
       x: car.x + middle.x * age + this.error.x * fade,
       z: car.z + middle.z * age + this.error.z * fade,
       heading: car.heading + turn + this.error.heading * fade,
-      y: Math.max(0, car.y + middle.y * age - (car.air ? 12 * age * age : 0) + this.error.y * fade),
+      // Only flying cars can be below the road, when they miss a jump
+      y: Math.max(car.air ? -Infinity : 0, car.y + (car.air ? car.vy * age - 12 * age * age : middle.y * age) + this.error.y * fade),
       vx: end.x,
       vy: end.y,
       vz: end.z,

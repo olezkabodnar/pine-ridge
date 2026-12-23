@@ -23,8 +23,11 @@ npm run dev
 | Pine Ridge | Forest hills with fast, flowing corners |
 | Neon Harbor | Flat night city with sharp street corners |
 | Frostpeak | Snowy mountain with hairpins and an ice tunnel. The road is slippery, so the car slides more |
+| Volcano Bay | Toy track on an island: a loop, boost pads, jumps over sharks and lava, and lava bombs |
 
 Choose a map on the title screen. Online, the host chooses it in the room. Best laps are saved for each map.
+
+On Volcano Bay, the blue arrows speed the car up. Take the jumps at about 130 km/h or more. A car that falls in comes back behind the gap, slowly. The volcano throws lava bombs on the road: a red mark shows where one will land, and a hit spins and damages the car. A shield blocks it. All values are in `src/config/stunts.ts`.
 
 ## Car Soccer
 

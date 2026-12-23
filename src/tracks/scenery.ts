@@ -8,6 +8,7 @@ import { createRandom } from '../core/math';
 import { createCity } from './cityScenery';
 import { box, clouds, flat, glowing, pine, scatter, type KeepOut } from './sceneryKit';
 import { createSnow } from './snowScenery';
+import { createIsland } from './islandScenery';
 import type { Terrain } from './terrain';
 import { THEMES } from './themes';
 import type { TrackPath } from './TrackPath';
@@ -207,7 +208,10 @@ function tyreWalls(path: TrackPath): InstancedMesh {
 export interface Scenery {
   group: Group;
   /** Moves animated parts. */
-  update(dt: number): void;
+  /** `clock` is the race time in seconds. It stands still before the start. */
+  update(dt: number, clock: number): void;
+  /** Something falls into water or lava. */
+  splash?(x: number, z: number, into: 'sharks' | 'lava', y?: number): void;
 }
 
 export function createScenery(path: TrackPath, terrain: Terrain): Scenery {
@@ -232,9 +236,9 @@ export function createScenery(path: TrackPath, terrain: Terrain): Scenery {
   place(pitBuilding(52), 0, barrierOffset + 11, 34);
   group.add(chevronBoards(path, THEMES[theme].night), tyreWalls(path));
 
-  const own = { forest: createForest, city: createCity, snow: createSnow }[theme](path, terrain, keepOut);
+  const own = { forest: createForest, city: createCity, snow: createSnow, stunt: createIsland }[theme](path, terrain, keepOut);
   group.add(own.group);
-  return { group, update: own.update };
+  return { ...own, group };
 }
 
 function createForest(_path: TrackPath, terrain: Terrain, keepOut: KeepOut[]): Scenery {

@@ -1,5 +1,5 @@
 import {
-  IcosahedronGeometry, InstancedMesh, Matrix4, MeshLambertMaterial, Quaternion, Vector3, type Scene,
+  IcosahedronGeometry, InstancedMesh, Matrix4, MeshLambertMaterial, Quaternion, Vector3, type Object3D,
 } from 'three';
 
 import { smoothstep } from '../core/math';
@@ -14,7 +14,7 @@ export class SmokePool {
   private readonly noRotation = new Quaternion();
   private readonly scale = new Vector3();
 
-  constructor(scene: Scene, private readonly max: number, color: number, opacity: number) {
+  constructor(scene: Object3D, private readonly max: number, color: number, opacity: number) {
     this.mesh = new InstancedMesh(
       new IcosahedronGeometry(1, 1),
       new MeshLambertMaterial({ color, transparent: true, opacity, depthWrite: false }),

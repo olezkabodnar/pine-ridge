@@ -141,7 +141,7 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .pause-menu { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 300px; }
 .menu h1 { font-size: 64px; line-height: 1; letter-spacing: -0.01em; }
 .menu h2 { font-size: 36px; }
-.tracks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; }
+.tracks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 18px; }
 .menu .tracks button {
   display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; margin: 0; padding: 10px;
   font-size: 16px; line-height: 1.2; text-align: left; border: 3px solid transparent;
@@ -149,6 +149,7 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .menu .tracks button[data-theme='forest'] { background: #38593a; }
 .menu .tracks button[data-theme='city'] { background: #2b1f55; }
 .menu .tracks button[data-theme='snow'] { background: #2e5f86; }
+.menu .tracks button[data-theme='stunt'] { background: #b8430a; }
 .menu .tracks button:hover { filter: brightness(1.15); }
 .menu .tracks button[aria-pressed='true'] { border-color: var(--orange); box-shadow: inset 0 0 0 2px var(--cream); }
 .menu .tracks button[data-theme='arena'] { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 14px; background: #2f6b46; }
@@ -159,7 +160,7 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .tracks path { fill: none; stroke: var(--cream); stroke-width: 16; stroke-linejoin: round; }
 .lobby-menu .tracks svg { height: 44px; margin-bottom: 5px; }
 .lobby-menu .tracks small { display: none; }
-.lobby-menu .tracks { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.lobby-menu .tracks { grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .lobby-menu .tracks button { padding: 7px; font-size: 14px; }
 .menu.lobby-menu .tracks button[data-theme='arena'] { grid-column: auto; flex-direction: column; align-items: flex-start; gap: 0; }
 .menu.lobby-menu .tracks button[data-theme='arena'] svg { width: 100%; margin-bottom: 5px; }

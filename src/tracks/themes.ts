@@ -11,6 +11,8 @@ export interface Theme {
   road: {
     asphalt: number; lane: [number, number]; verge: [number, number]; line: number; curb: [number, number];
     rail: number; railAccent: number;
+    /** Wide plastic edges, for a toy track. */
+    edge?: number;
     /** Colours for glowing rails that light up the road edge. */
     glow?: [number, number];
   };
@@ -18,6 +20,8 @@ export interface Theme {
     low: number; high: number; rock: number; peak: number;
     /** Heights between which the ground turns to `peak`. */
     peakLine: [number, number];
+    /** The same for `high`. */
+    highLine?: [number, number];
     /** Size of the hills close by and the mountains far away. 0 is flat. */
     hills: number; mountains: number;
   };
@@ -59,6 +63,18 @@ export const THEMES: Record<ThemeName, Theme> = {
       rail: 0x8a5a3c, railAccent: 0xd8493a,
     },
     land: { low: 0xe4eaf6, high: 0xf0f3fa, rock: 0x7c84a0, peak: 0xffffff, peakLine: [70, 100], hills: 1.2, mountains: 1.5 },
+  },
+  stunt: {
+    sky: { top: 0x1f7fd6, middle: 0x78c8ee, horizon: 0xffe2b0, sun: 0xffe08a, stars: 0, aurora: 0 },
+    fog: { near: 260, far: 1300 },
+    sun: { color: 0xfff0cf, intensity: 3.5, direction: [-0.5, 0.72, 0.4] },
+    ambient: { sky: 0xc8e8ff, ground: 0xc9a46a, intensity: 1.8 },
+    night: false,
+    road: {
+      asphalt: 0xf04e06, lane: [0x3a6fd0, 0x3566c2], verge: [0xf3dca0, 0xead092], line: 0xfff2d0, curb: [0xffd21f, 0x1f5fe0],
+      rail: 0x1f6fe8, railAccent: 0xffd21f, edge: 0x1f5fe0,
+    },
+    land: { low: 0xf0d596, high: 0x58ad4c, rock: 0x5a4642, peak: 0x3b2c2e, peakLine: [42, 78], highLine: [0.8, 4.2], hills: 0, mountains: 0 },
   },
 };
 

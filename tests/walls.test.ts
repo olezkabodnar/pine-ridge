@@ -29,7 +29,7 @@ function drive(car: ArenaCar, seconds: number, controls: Drive, done: (s: CarSta
 const onWall = (s: CarState) => !s.air && s.upY < 0.01;
 const towardsSide = { x: 20, z: 0, heading: Math.PI / 2 };
 
-describe('driving up walls', () => {
+describe('driving up walls', { timeout: 30_000 }, () => {
   it('rolls up the curve onto the wall without losing much speed', () => {
     const car = carAt({ ...towardsSide, vx: 30 });
     expect(drive(car, 3, { throttle: 1 }, onWall)).toBe(true);

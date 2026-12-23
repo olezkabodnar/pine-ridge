@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { BOX_KINDS, itemConfig, type BoxKind } from '../config/items';
 import { merge, paint } from '../core/geometry';
-import { smoothstep } from '../core/math';
+import { mod, smoothstep } from '../core/math';
 import type { TrackPath } from '../tracks/TrackPath';
 import { SmokePool } from '../vehicles/SmokePool';
 import type { ItemField } from './ItemField';
@@ -90,8 +90,15 @@ export class ItemView {
         mesh.castShadow = true;
         mesh.add(new Mesh(this.mineLight, this.mineLightMaterial));
       }
-      mesh.position.set(trap.x, this.path.project(trap.x, trap.z).height + 0.03, trap.z);
+      const at = this.path.project(trap.x, trap.z);
+      const loop = this.path.loopFrame(at);
+      mesh.position.set(trap.x, at.height + 0.03, trap.z);
       mesh.rotation.y = trap.x;
+      if (loop) {
+        const { position: p, up } = loop;
+        mesh.position.set(p.x + up.x * 0.05, p.y + up.y * 0.05, p.z + up.z * 0.05);
+        mesh.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(up.x, up.y, up.z));
+      }
       return mesh;
     });
 
@@ -120,12 +127,22 @@ export class ItemView {
       const mesh = this.rockets.get(id)!;
       const target = locate(rocket.target);
       const progress = target ? Math.min(rocket.progress, target.progress) : rocket.progress;
-      const p = this.path.pointAt(progress, rocket.side * Math.exp(-2 * rocket.age));
+      const lateral = rocket.side * Math.exp(-2 * rocket.age);
+      const loop = this.path.loopFrame({ distance: mod(progress, this.path.length), lateral });
+      if (loop) {
+        const { position, up, forward } = loop;
+        mesh.position.set(position.x + up.x * 0.8, position.y + up.y * 0.8, position.z + up.z * 0.8);
+        mesh.lookAt(mesh.position.clone().add(forward));
+        this.smoke.emit(mesh.position.clone(), new Vector3(), 0.4, 0.5);
+        continue;
+      }
+      const p = this.path.pointAt(progress, lateral);
       // Follow the road, then swerve into the target at the end
       const pull = target ? smoothstep(30, 3, target.progress - progress) : 0;
       const before = mesh.position.clone();
       mesh.position.set(p.x + ((target?.x ?? 0) - p.x) * pull, p.y + 0.8, p.z + ((target?.z ?? 0) - p.z) * pull);
       const [dx, dz] = [mesh.position.x - before.x, mesh.position.z - before.z];
+      mesh.rotation.set(0, 0, 0);
       mesh.rotation.y = rocket.age > 0.05 && Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : Math.atan2(p.tx, p.tz);
       this.smoke.emit(mesh.position.clone(), new Vector3(0, 0.4, 0), 0.4, 0.5);
     }

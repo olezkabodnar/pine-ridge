@@ -18,8 +18,8 @@ import { localVelocity, noControls, type CarState, type Controls } from '../phys
 import { addImpact, isDamaged, noDamage, type Damage } from '../physics/damage';
 import { loadTrackChoice, saveTrackChoice } from '../race/trackChoice';
 import { loadBestLap, saveBestLap } from '../race/bestLapStore';
-import { RaceBots } from '../race/RaceBots';
-import { CarSimulation, gridPlace, STEP, type PitStatus } from '../race/Simulation';
+import { RaceBots, type BotState } from '../race/RaceBots';
+import { CarSimulation, gridPlace, STEP, type PitStatus, type StuntEvent } from '../race/Simulation';
 import { rank } from '../race/standings';
 import { COUNTDOWN, TimeTrial, type RaceEvent } from '../race/TimeTrial';
 import type { TrackPath } from '../tracks/TrackPath';
@@ -189,6 +189,7 @@ export class Game {
   /** Resets everything for a new race with this car. */
   private placeCar(sim: CarSimulation): void {
     this.sim = sim;
+    sim.onStunt = (e) => this.onStunt(e);
     this.previous = { ...sim.car };
     this.race = this.createRace();
     this.accumulator = 0;
@@ -310,7 +311,13 @@ export class Game {
       },
       onFinish: (id) => this.room?.send({ t: 'finish', time: this.raceTime(online), bot: id }),
     });
-    for (const p of players) if (p.finish === null) this.bots.add(p.id, p.slot, this.opponents.handOver(p.id, performance.now()) ?? undefined);
+    for (const p of players) if (p.finish === null) this.bots.add(p.id, p.slot, this.stateOf(p.id));
+  }
+
+  /** Where a bot is now, if it was already driving. */
+  private stateOf(id: string): BotState | undefined {
+    const state = this.opponents.handOver(id, performance.now());
+    return state ? { ...state, clock: this.sim.clock } : undefined;
   }
 
   private stepBots(online: OnlineRace, bots: RaceBots, now: number): void {
@@ -324,7 +331,7 @@ export class Game {
   private sendBots(online: OnlineRace, bots: RaceBots): void {
     const now = performance.now();
     const states = bots.bots.map(({ id, sim, controls, progress }): [string, number[]] => [id, packSnapshot({
-      time: now, car: sim.car, offRoad: sim.offRoad, damage: sim.damage, progress, controls: { braking: controls.brake > 0, handbrake: false },
+      time: now, car: sim.shared, offRoad: sim.offRoad, damage: sim.damage, progress, controls: { braking: controls.brake > 0, handbrake: false },
     })]);
     for (const [id, packed] of states) this.opponents.receive(id, packed, now);
     this.room?.send({ t: 'botStates', s: states });
@@ -383,7 +390,7 @@ export class Game {
     if (online.sendIn <= 0) {
       online.sendIn = SEND_INTERVAL;
       const s = packSnapshot({
-        time: performance.now(), car: sim.car, offRoad: sim.offRoad, damage: sim.damage, progress: this.race.progress,
+        time: performance.now(), car: sim.shared, offRoad: sim.offRoad, damage: sim.damage, progress: this.race.progress,
         controls: { braking: controls.brake > 0, handbrake: controls.handbrake },
       });
       this.room?.send({ t: 'state', s });
@@ -582,10 +589,19 @@ export class Game {
     if (running) {
       const others = online && !online.finished ? this.opponents.solid(now) : [];
       this.accumulator += dt;
+      // Real time, so lava bombs land at the same moment for everyone
+      if (online && this.race.running) {
+        const time = Math.max(0, this.raceTime(online));
+        this.sim.clock = time;
+        for (const bot of this.bots?.bots ?? []) bot.sim.clock = time;
+      }
       while (this.accumulator >= STEP) {
         this.accumulator -= STEP;
         this.previous = { ...this.sim.car };
+        const under = this.sim.sunkFor > 0;
         if (this.race.running) this.onImpact(this.sim.step(controls, others));
+        // Back on the road: do not slide there from the water
+        if (under && this.sim.sunkFor === 0) this.returnToRoad();
         for (const e of this.race.update(STEP, this.sim.projection.distance)) this.onRaceEvent(e);
         if (online && this.race.running) {
           this.stepItems(online);
@@ -630,7 +646,7 @@ export class Game {
       }
       if (this.screen === 'racing' || this.screen === 'paused') this.camera.follow(pose, car, dt);
       else this.camera.showcase(pose, dt);
-      this.world.update(dt);
+      this.world.update(dt, sim.clock);
       this.view.focusLight(pose.x, pose.y, pose.z);
       this.view.aimHeadlight(pose.x, pose.y, pose.z, pose.heading);
       this.hud.update(race, car, forward, gear, shownRpm, pose);
@@ -644,6 +660,29 @@ export class Game {
     if (impact < 1.5) return;
     this.audio.hit(impact);
     this.camera.hit(impact);
+  }
+
+  private returnToRoad(): void {
+    this.previous = { ...this.sim.car };
+    this.camera.snap({ ...this.sim.car, y: this.sim.projection.height });
+  }
+
+  private onStunt(e: StuntEvent): void {
+    const { car, projection } = this.sim;
+    if (e === 'boost') {
+      this.audio.beep(330, 0.18);
+      this.audio.beep(660, 0.25, 0.06);
+    } else if (e === 'land') this.onImpact(3);
+    else if (e === 'sharks' || e === 'lava') {
+      this.world.splash(car.x, car.z, e);
+      this.audio.hit(14);
+      this.hud.notice(e === 'sharks' ? 'Shark snack! You need more speed' : 'Too hot! You need more speed', 'slower', 2200);
+    } else if (e === 'bomb') {
+      this.audio.hit(12);
+      this.camera.hit(12);
+      this.world.splash(car.x, car.z, 'lava', projection.height + 0.5);
+      this.hud.notice('Hit by a lava bomb', 'slower', 1800);
+    }
   }
 
   private onRaceEvent(e: RaceEvent): void {

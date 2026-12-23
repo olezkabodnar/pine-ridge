@@ -16,8 +16,8 @@ describe.each(TRACKS)('$name layout', (track) => {
     }
   });
 
-  it('has no slope steeper than 9%', () => {
-    expect(Math.max(...path.samples.map((s) => Math.abs(s.grade)))).toBeLessThan(0.09);
+  it('has no slope steeper than 9%, apart from jumps', () => {
+    expect(Math.max(...path.samples.map((s, i) => Math.abs(path.at(i + 1).base - s.base) / path.spacing))).toBeLessThan(0.09);
   });
 
   it('has corners wide enough for the barriers', () => {
