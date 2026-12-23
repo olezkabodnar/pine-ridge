@@ -56,6 +56,7 @@ const template = `
     <div class="nitro">Nitro <div><i data-id="nitro"></i></div></div>
   </section>
   <section class="score" aria-label="Score"><b class="blue" data-id="scoreBlue">0</b><span data-id="clock">3:00</span><b class="orange" data-id="scoreOrange">0</b></section>
+  <section class="replay" data-id="replay" hidden><b>Replay</b><span data-id="replayText"></span><span data-id="replaySkip"><kbd>Space</kbd> skip</span></section>
   <div class="message" data-id="message" role="status"></div>
   <div class="warning" data-id="warning" role="alert"></div>
   <div class="pit" data-id="pit" role="status"></div>
@@ -133,6 +134,13 @@ export class Hud {
     this.root.dataset.game = 'arena';
     this.el.trackName.textContent = ARENA_NAME;
     this.picker.select(ARENA_ID);
+  }
+
+  /** Shows that a replay is on. Null hides it. */
+  setReplay(text: string | null, canSkip = false): void {
+    this.el.replay.hidden = text === null;
+    this.el.replayText.textContent = text ?? '';
+    this.el.replaySkip.hidden = !canSkip;
   }
 
   setScore({ score, timeLeft, overtime }: MatchInfo): void {

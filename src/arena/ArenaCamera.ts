@@ -1,4 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three';
+import { arena } from '../config/arena';
 import { angleDelta, clamp, damp } from '../core/math';
 import type { CarState } from '../physics/carPhysics';
 import type { CarPose } from '../vehicles/CarView';
@@ -14,6 +15,7 @@ export class ArenaCamera {
   private boost = 0;
   private shake = 0;
   private readonly target = new Vector3();
+  private readonly spot = new Vector3();
 
   constructor(private readonly camera: PerspectiveCamera) {}
 
@@ -55,6 +57,17 @@ export class ArenaCamera {
     this.target.set(pose.x + sin * 8, this.height + 1.6 + Math.tan(this.rise) * 14, pose.z + cos * 8);
     this.camera.lookAt(this.target);
     this.setFov(66 + clamp(speed / 50, 0, 1) * 8 + this.boost * 5);
+  }
+
+  /** Watches the ball from the side of the pitch, near the goal at `end` (-1 or 1). */
+  replay(ball: Ball, end: number, side: number, first: boolean, dt: number): void {
+    this.camera.position.set(side * 27, 7.5, end * (arena.halfLength - 25));
+    const distance = this.camera.position.distanceTo(this.spot.set(ball.x, ball.y, ball.z));
+    if (first) this.target.copy(this.spot);
+    else this.target.lerp(this.spot, damp(18, dt));
+    this.camera.lookAt(this.target);
+    // Zoom in on far-away balls
+    this.setFov(clamp((2 * Math.atan(11 / distance) * 180) / Math.PI, 30, 66));
   }
 
   /** For the title screen and the lobby. */

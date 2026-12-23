@@ -37,6 +37,10 @@ export class ArenaView {
 
   hide(): void {
     this.group.visible = false;
+    this.clearConfetti();
+  }
+
+  clearConfetti(): void {
     for (const pool of Object.values(this.confetti)) pool.clear();
   }
 

@@ -18,6 +18,9 @@ export interface PlayerInfo {
   /** Used in the arena only. */
   team: Team;
   goals: number;
+  /** Championship points in total, and from the last round. */
+  points: number;
+  gained: number;
 }
 
 export interface RoomInfo {
@@ -29,6 +32,8 @@ export interface RoomInfo {
   trackId: string;
   /** The current or last ball game. */
   match: MatchInfo | null;
+  /** The championship: how many rounds it has, 0 if it is off, and how many are done. */
+  cup: { rounds: number; played: number };
   /** Whether item boxes are on. */
   items: boolean;
   players: PlayerInfo[];
@@ -51,6 +56,8 @@ export type ClientMessage =
   | { t: 'items'; on: boolean }
   | { t: 'finish'; time: number }
   | { t: 'item'; e: ItemEvent }
+  /** The host sets the length of the championship. */
+  | { t: 'cup'; rounds: number }
   /** Moves this player to the other team. */
   | { t: 'team' }
   /** `by` is the last player of the scoring team who touched the ball. */

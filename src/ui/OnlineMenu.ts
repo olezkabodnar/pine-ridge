@@ -1,7 +1,9 @@
+import { CUP_LENGTHS } from '../config/cup';
 import { cssColor, MAX_NAME_LENGTH } from '../config/players';
 import { ARENA_ID, ARENA_NAME, TEAMS } from '../config/arena';
 import { findTrack } from '../config/track';
 import type { PlayerInfo, RoomInfo } from '../net/protocol';
+import { leaders } from '../race/cup';
 import { ordinal, rank } from '../race/standings';
 import { formatTime } from './format';
 import { TrackPicker } from './TrackPicker';
@@ -22,6 +24,7 @@ const template = `
   <section class="menu lobby-menu">
     <h2 data-id="title"></h2>
     <p data-id="status" role="status"></p>
+    <p class="cup" data-id="cupInfo"></p>
     <ol class="players" data-id="players"></ol>
     <div class="invite">
       <label>Invite link <input data-id="link" readonly /></label>
@@ -29,7 +32,12 @@ const template = `
     </div>
     <p class="hint" data-id="localHint">This link only works on this computer. Friends need the address where the game is hosted.</p>
     <div data-id="tracks"></div>
-    <label class="check" data-id="itemsLabel"><input type="checkbox" data-id="items" /> Item boxes</label>
+    <div class="options">
+      <label class="check" data-id="cupLabel">Championship
+        <select data-id="cup">${CUP_LENGTHS.map((n) => `<option value="${n}">${n ? `${n} rounds` : 'Off'}</option>`).join('')}</select>
+      </label>
+      <label class="check" data-id="itemsLabel"><input type="checkbox" data-id="items" /> Item boxes</label>
+    </div>
     <p class="hint" data-id="itemsHint">Yellow gives one item. Blue fills both slots. Red gives a strong item, but may blow up. Use items with <kbd>E</kbd> and <kbd>Q</kbd>.</p>
     <div class="actions">
       <button data-id="startRace">Start race</button>
@@ -43,6 +51,7 @@ export interface OnlineActions {
   back(): void;
   setTrack(id: string): void;
   setItems(on: boolean): void;
+  setCup(rounds: number): void;
   startRace(): void;
   changeTeam(): void;
   leave(): void;
@@ -84,6 +93,7 @@ export class OnlineMenu {
     this.el.team.addEventListener('click', actions.changeTeam);
     this.items = this.el.items as HTMLInputElement;
     this.items.addEventListener('change', () => actions.setItems(this.items.checked));
+    this.el.cup.addEventListener('change', () => actions.setCup(Number((this.el.cup as HTMLSelectElement).value)));
     this.picker = new TrackPicker(actions.setTrack);
     this.el.tracks.replaceWith(this.picker.element);
     this.el.leaveRoom.addEventListener('click', actions.leave);
@@ -121,29 +131,63 @@ export class OnlineMenu {
     this.el.team.hidden = !ballGame || room.phase === 'racing';
     this.el.team.textContent = `Move to the ${TEAMS[me.team ? 0 : 1].name.toLowerCase()} team`;
 
-    // The result stays up until the host picks another map
-    const score = ballGame && room.phase === 'results' ? room.match?.score : undefined;
-    const result = score && (score[0] === score[1] ? `Draw ${score[0]}-${score[1]}` : `${TEAMS[score[0] > score[1] ? 0 : 1].name} wins ${Math.max(...score)}-${Math.min(...score)}`);
-    this.el.title.textContent = result ?? (ballGame ? `Room ${room.code}` : me.finish !== null ? `You finished ${ordinal(place)}` : `Room ${room.code}`);
-    this.el.status.textContent =
+    // The host may already have picked the next map, so results go by what was played
+    const wasBallGame = room.phase === 'lobby' ? ballGame : room.match !== null;
+    const { cup } = room;
+    const cupOver = cup.rounds > 0 && cup.played >= cup.rounds && room.phase !== 'racing';
+    const winners = cupOver ? leaders(room.players) : [];
+
+    let title = `Room ${room.code}`;
+    if (wasBallGame && room.phase === 'results' && room.match) {
+      const [a, b] = room.match.score;
+      title = a === b ? `Draw ${a}-${b}` : `${TEAMS[a > b ? 0 : 1].name} wins ${Math.max(a, b)}-${Math.min(a, b)}`;
+    } else if (!wasBallGame && me.finish !== null) title = `You finished ${ordinal(place)}`;
+    let status =
       room.phase === 'racing'
         ? me.racing ? 'Waiting for the others to finish.' : `A ${ballGame ? 'match' : 'race'} is on. You are in the next one.`
         : isHost ? `${length}. Start when everyone is in.` : `${length}. Waiting for ${host} to start.`;
+    if (winners.length > 0) {
+      status = `${title}. ${status}`;
+      title = winners.length > 1
+        ? `${winners.map((p) => p.name).join(' and ')} share the championship`
+        : winners[0].id === me.id ? 'You win the championship' : `${winners[0].name} wins the championship`;
+    }
+    this.el.title.textContent = title;
+    this.el.title.classList.toggle('champion', winners.length > 0);
+    this.el.status.textContent = status;
 
-    const showTimes = room.phase !== 'lobby';
+    this.el.cupInfo.hidden = cup.rounds === 0;
+    this.el.cupInfo.textContent = cupOver
+      ? 'Championship over. The next start begins a new one.'
+      : room.phase === 'results' ? `Championship: ${cup.played} of ${cup.rounds} rounds done` : `Championship: round ${cup.played + 1} of ${cup.rounds}`;
+    this.el.cupLabel.hidden = !isHost || room.phase === 'racing';
+    (this.el.cup as HTMLSelectElement).value = String(cup.rounds);
+
+    const showResults = room.phase !== 'lobby';
+    const byTeam = [...room.players].sort((a, b) => a.team - b.team || b.goals - a.goals);
+    const byResult = [...racers.map((r) => r.player), ...waiting];
+    const byPoints = [...room.players].sort((a, b) => b.points - a.points);
+    const order = cupOver || (!wasBallGame && room.phase === 'lobby') ? byPoints : wasBallGame ? byTeam : byResult;
     this.el.players.replaceChildren(
-      ...(ballGame ? [...room.players].sort((a, b) => a.team - b.team || b.goals - a.goals) : [...racers.map((r) => r.player), ...waiting]).map((p) => {
+      ...order.map((p) => {
         const row = document.createElement('li');
+        const cell = (tag: string, text: string, className = '') => {
+          const e = document.createElement(tag);
+          e.textContent = text;
+          e.className = className;
+          return e;
+        };
         const swatch = document.createElement('i');
-        swatch.style.background = ballGame ? TEAMS[p.team].css : cssColor(p.slot);
-        const name = document.createElement('span');
-        name.textContent = p.name + (p.id === me.id ? ' (you)' : '');
-        const detail = document.createElement('b');
-        if (ballGame && showTimes && p.racing) detail.textContent = `${p.goals} ${p.goals === 1 ? 'goal' : 'goals'}`;
-        else if (!ballGame && showTimes && p.racing) {
-          detail.textContent = p.finish !== null ? formatTime(p.finish) : room.phase === 'racing' ? 'Racing' : 'Did not finish';
-        } else if (p.id === room.hostId) detail.textContent = 'Host';
-        row.append(swatch, name, detail);
+        swatch.style.background = wasBallGame ? TEAMS[p.team].css : cssColor(p.slot);
+        let detail = p.id === room.hostId ? 'Host' : '';
+        if (showResults && p.racing) {
+          if (wasBallGame) detail = `${p.goals} ${p.goals === 1 ? 'goal' : 'goals'}`;
+          else detail = p.finish !== null ? formatTime(p.finish) : room.phase === 'racing' ? 'Racing' : 'Did not finish';
+        }
+        row.append(swatch, cell('span', p.name + (p.id === me.id ? ' (you)' : '')), cell('b', detail));
+        if (cup.rounds > 0 && (cup.played > 0 || p.points > 0)) {
+          row.append(cell('em', room.phase === 'results' && p.gained > 0 ? `+${p.gained}` : ''), cell('strong', `${p.points} pts`));
+        }
         return row;
       }),
     );

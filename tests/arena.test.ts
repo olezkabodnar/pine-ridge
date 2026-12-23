@@ -5,7 +5,8 @@ import { createBall, hitBall, stepBall } from '../src/arena/ball';
 import { Bot } from '../src/arena/bot';
 import { createPads, kickoffPlace, scoringTeam } from '../src/arena/geometry';
 import { Match } from '../src/arena/Match';
-import { arena, ARENA_ID, ballConfig, matchConfig } from '../src/config/arena';
+import { Replay } from '../src/arena/Replay';
+import { arena, ARENA_ID, ballConfig, matchConfig, replayConfig } from '../src/config/arena';
 import { createRandom } from '../src/core/math';
 import { isBallEvent, type RoomInfo, type ServerMessage } from '../src/net/protocol';
 
@@ -185,6 +186,26 @@ describe('match', () => {
   });
 });
 
+describe('replay', () => {
+  const frame = (time: number) => ({ time, ball: { ...createBall(), x: time * 10 }, cars: {} });
+
+  it('finds the moment between two frames, and stays within what was recorded', () => {
+    const replay = new Replay();
+    expect(replay.at(1)).toBeNull();
+    for (const time of [1, 2, 3]) replay.record(frame(time));
+    expect(replay.at(2.25)).toMatchObject({ from: { time: 2 }, to: { time: 3 }, blend: 0.25 });
+    expect(replay.at(0)).toMatchObject({ from: { time: 1 }, blend: 0 });
+    expect(replay.at(9)).toMatchObject({ to: { time: 3 }, blend: 0 });
+  });
+
+  it('keeps enough for a goal that is confirmed late, but not everything', () => {
+    const replay = new Replay();
+    for (let i = 0; i <= 3000; i++) replay.record(frame(i / 60));
+    expect(replay.at(50 - 1 - replayConfig.before)!.from.time).toBeCloseTo(50 - 1 - replayConfig.before, 1);
+    expect(replay.at(0)!.from.time).toBeGreaterThan(40);
+  });
+});
+
 describe('online', () => {
   class Player implements Client {
     readonly inbox: ServerMessage[] = [];
@@ -226,10 +247,10 @@ describe('online', () => {
     rooms.handle(b, goal);
     expect(b.room.match).toMatchObject({ score: [1, 0], phase: 'goal', lastGoal: { team: 0, by: first.id } });
     expect(b.room.players[0].goals).toBe(1);
-    vi.advanceTimersByTime(8000);
+    vi.advanceTimersByTime((matchConfig.celebration + matchConfig.countdown + 1) * 1000);
     rooms.handle(a, { t: 'goal', round: 2, team: 1, by: first.id });
     expect(b.room.match).toMatchObject({ score: [1, 1], lastGoal: { team: 1, by: null } });
-    vi.advanceTimersByTime(8000);
+    vi.advanceTimersByTime((matchConfig.celebration + matchConfig.countdown + 1) * 1000);
     rooms.handle(b, { t: 'goal', round: 3, team: 1, by: second.id });
     vi.advanceTimersByTime(200_000);
     expect(a.room).toMatchObject({ phase: 'results', match: { score: [1, 2] } });

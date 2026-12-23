@@ -37,7 +37,20 @@ export const ballConfig = {
   loft: 0.48,
 };
 
-export const matchConfig = { length: 180, countdown: 3, celebration: 3.5, ending: 4 };
+export const replayConfig = {
+  /** Seconds shown before and after the goal. */
+  before: 2.4,
+  after: 0.2,
+  /** 0.5 is half speed. */
+  speed: 0.5,
+  /** Extra seconds that are remembered. */
+  memory: 3,
+};
+/** How long a replay is on the screen. */
+export const REPLAY_TIME = (replayConfig.before + replayConfig.after) / replayConfig.speed;
+
+/** The celebration is a moment on the pitch, then the replay. */
+export const matchConfig = { length: 180, countdown: 3, celebration: 1.3 + REPLAY_TIME, ending: 4 };
 
 export const padConfig = {
   /** [x, z]. Mirrored to all four quarters of the pitch. */

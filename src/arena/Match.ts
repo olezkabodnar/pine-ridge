@@ -54,6 +54,11 @@ export class Match {
     return true;
   }
 
+  /** Ends the celebration early. */
+  skipCelebration(): void {
+    if (this.info.phase === 'goal') this.info.phaseLeft = 0;
+  }
+
   /** For online players: keeps the clock moving, but leaves the decisions to the server. */
   follow(dt: number): void {
     const m = this.info;

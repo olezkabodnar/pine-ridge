@@ -1,8 +1,10 @@
+import type { Vector3 } from 'three';
 import type { GameAudio } from '../audio/GameAudio';
-import { arenaCar, ballConfig, padConfig, TEAMS, type Team } from '../config/arena';
+import { arenaCar, ballConfig, padConfig, REPLAY_TIME, replayConfig, TEAMS, type Team } from '../config/arena';
 import type { View } from '../core/View';
 import { packSnapshot, unpackSnapshot, type BallEvent, type ClientMessage, type PlayerInfo, type RoomInfo } from '../net/protocol';
 import { RemoteCar } from '../net/RemoteCar';
+import { lerp } from '../core/math';
 import { localVelocity, type CarState } from '../physics/carPhysics';
 import { noDamage } from '../physics/damage';
 import { STADIUM_THEME } from '../tracks/themes';
@@ -16,6 +18,7 @@ import { createBall, hitBall, stepBall, type Ball } from './ball';
 import { Bot } from './bot';
 import { createPads, scoringTeam, type Pad } from './geometry';
 import { Match } from './Match';
+import { Replay } from './Replay';
 
 const STEP = 1 / 120;
 const CAR_INTERVAL = 1 / 20;
@@ -71,6 +74,10 @@ export class ArenaMode {
   private goalFor = 0;
   private goalReported = false;
   private shown = { round: 0, phase: '', count: 0 };
+  private readonly replay = new Replay();
+  /** Set while a replay is on. `scored` turns true when it reaches the goal. */
+  private replaying: { started: boolean; canSkip: boolean; scored: boolean; side: number } | null = null;
+  private goalAt = 0;
   private accumulator = 0;
   private time = 0;
 
@@ -200,7 +207,14 @@ export class ArenaMode {
     const now = performance.now();
     const { online } = this;
     const running = online !== null || (this.solo && screen === 'racing');
-    const controls = screen === 'racing' && this.match.info.phase !== 'over' ? input : noArenaControls();
+    // Only solo, because online everyone watches together
+    if (this.replaying && this.solo && screen === 'racing') {
+      // A key still held from before the goal does not count
+      if (!input.jump) this.replaying.canSkip = true;
+      else if (this.replaying.canSkip) this.match.skipCelebration();
+    }
+    const active = screen === 'racing' && this.match.info.phase !== 'over' && !this.replaying;
+    const controls = active ? input : noArenaControls();
     this.time += dt;
 
     if (running) {
@@ -226,7 +240,10 @@ export class ArenaMode {
     const { forward, right } = localVelocity(state);
     const eye = this.view.camera.position;
     let sliding = 0;
-    if (screen !== 'paused' || online) {
+    this.updateReplay();
+    if (this.replaying) {
+      if (screen !== 'paused' || online) this.drawReplay(eye, dt, screen === 'racing' || screen === 'paused');
+    } else if (screen !== 'paused' || online) {
       const blend = this.accumulator / STEP;
       sliding = this.rig.update({ previous: this.previous, current: state, blend, controls, damage: NO_DAMAGE, offRoad: false }, eye, dt);
       if (this.bot) {
@@ -247,6 +264,7 @@ export class ArenaMode {
       }
       shown.y = Math.max(ballConfig.radius, shown.y);
       this.drawing.update(shown, this.pads, eye, dt);
+      if (running) this.record(shown, now);
       if (screen === 'racing' || screen === 'paused') this.camera.follow(this.rig.pose, state, shown, dt);
       else this.camera.showcase(this.time);
       this.view.focusLight(this.rig.pose.x, 0, this.rig.pose.z);
@@ -255,8 +273,73 @@ export class ArenaMode {
     const rpm = Math.min(1, 0.12 + (Math.abs(forward) / (arenaCar.topSpeed + arenaCar.nitro.extraTopSpeed)) * 0.88);
     this.hud.updateDash(forward, forward < -0.5 ? -1 : 1 + Math.floor(Math.min(4, Math.abs(forward) / 10)), rpm, state);
     this.hud.setScore(this.match.info);
-    this.audio.update(rpm, controls.throttle, sliding, Math.hypot(forward, right), state.nitroActive, running);
+    this.audio.update(rpm, controls.throttle, sliding, Math.hypot(forward, right), state.nitroActive, running && !this.replaying);
     this.view.render();
+  }
+
+  private record(ball: Ball, now: number): void {
+    const { phase } = this.match.info;
+    if (phase !== 'play' && phase !== 'goal') return;
+    const drawn = (state: CarState, { pose }: CarRig): CarState => ({ ...state, x: pose.x, y: pose.y, z: pose.z, heading: pose.heading });
+    const cars: Record<string, CarState> = { [ME]: drawn(this.car.state, this.rig) };
+    if (this.bot) cars[BOT] = drawn(this.bot.car.state, this.rigFor(1, 0));
+    for (const [id, { remote, rig }] of this.others) cars[id] = drawn(remote.sample(now), rig);
+    this.replay.record({ time: this.time, ball, cars });
+  }
+
+  /** Starts and ends the replay. It fills the last part of the celebration. */
+  private updateReplay(): void {
+    const { phase, phaseLeft, lastGoal } = this.match.info;
+    const wanted = phase === 'goal' && phaseLeft <= REPLAY_TIME && lastGoal !== null && this.replay.at(this.goalAt) !== null;
+    if (wanted === (this.replaying !== null)) return;
+    for (const rig of this.shownRigs().values()) rig.clear();
+    if (!wanted) {
+      this.replaying = null;
+      this.hud.setReplay(null);
+      this.drawing.setBallVisible(false);
+      return;
+    }
+    // Watch from the side the ball does not pass
+    const end = this.replay.at(this.goalAt)!.from.ball;
+    this.replaying = { started: false, canSkip: false, scored: false, side: end.x > 0 ? -1 : 1 };
+    this.drawing.clearConfetti();
+    this.drawing.setBallVisible(true);
+    this.hud.setReplay(`${this.nameOf(lastGoal!.by, lastGoal!.team)} scored`, this.solo);
+  }
+
+  private drawReplay(eye: Vector3, dt: number, watch: boolean): void {
+    const { replaying } = this;
+    const { phaseLeft, lastGoal } = this.match.info;
+    const time = this.goalAt + replayConfig.after - phaseLeft * replayConfig.speed;
+    const moment = this.replay.at(time);
+    if (!replaying || !moment || !lastGoal) return;
+    const { from, to, blend } = moment;
+    const slow = dt * replayConfig.speed;
+    for (const [id, rig] of this.shownRigs()) {
+      const [previous, current] = [from.cars[id], to.cars[id]];
+      if (previous && current) rig.update({ previous, current, blend, controls: noArenaControls(), damage: NO_DAMAGE, offRoad: false }, eye, slow);
+    }
+    const ball = { ...from.ball };
+    for (const axis of ['x', 'y', 'z'] as const) ball[axis] = lerp(from.ball[axis], to.ball[axis], blend);
+    const first = !replaying.started;
+    replaying.started = true;
+    if (time >= this.goalAt && !replaying.scored) {
+      replaying.scored = true;
+      this.drawing.celebrate(lastGoal.team, ball);
+      this.drawing.setBallVisible(false);
+      this.audio.hit(8);
+    }
+    this.drawing.update(ball, this.pads, eye, slow);
+    if (watch) this.camera.replay(ball, lastGoal.team === 0 ? 1 : -1, replaying.side, first, dt);
+    else this.camera.showcase(this.time);
+    this.view.focusLight(ball.x, 0, ball.z);
+  }
+
+  private shownRigs(): Map<string, CarRig> {
+    const rigs = new Map([[ME, this.rig]]);
+    if (this.bot) rigs.set(BOT, this.rigFor(1, 0));
+    for (const [id, { rig }] of this.others) rigs.set(id, rig);
+    return rigs;
   }
 
   private step(controls: ArenaControls, others: CarState[]): void {
@@ -384,9 +467,10 @@ export class ArenaMode {
       this.hud.event({ type: 'go' });
       this.audio.beep(880, 0.5);
     } else if (info.phase === 'goal' && info.lastGoal) {
+      this.goalAt = this.time;
       const { team, by } = info.lastGoal;
       const ours = team === this.team;
-      this.hud.notice(`${this.nameOf(by, team)} scored`, ours ? 'faster' : 'slower', 3000);
+      this.hud.notice(`${this.nameOf(by, team)} scored`, ours ? 'faster' : 'slower', 1300);
       this.drawing.celebrate(team, this.ball);
       this.drawing.setBallVisible(false);
       this.camera.hit(30);
@@ -433,6 +517,9 @@ export class ArenaMode {
     this.lastTouch = [null, null];
     this.goalFor = 0;
     this.goalReported = false;
+    this.replay.clear();
+    this.replaying = null;
+    this.hud.setReplay(null);
     for (const pad of this.pads) pad.returnsIn = 0;
     this.drawing.setBallVisible(true);
     this.rig.clear();

@@ -103,6 +103,7 @@ export class Game {
       join: (name, code) => this.joinRoom(name, code),
       back: () => this.leaveRoom(),
       setTrack: (id) => this.room?.send({ t: 'track', id }),
+      setCup: (rounds) => this.room?.send({ t: 'cup', rounds }),
       setItems: (on) => this.room?.send({ t: 'items', on }),
       startRace: () => this.room?.send({ t: 'start' }),
       changeTeam: () => this.room?.send({ t: 'team' }),

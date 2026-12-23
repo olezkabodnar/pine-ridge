@@ -28,7 +28,7 @@ Choose a map on the title screen. Online, the host chooses it in the room. Best 
 
 ## Car Soccer
 
-Two teams of cars push a huge ball into each other's goal for 3 minutes. After a draw, the next goal wins. Choose it like a map: solo you play against a bot, and online the players split into a blue and an orange team.
+Two teams of cars push a huge ball into each other's goal for 3 minutes. After a draw, the next goal wins. Each goal is shown again in slow motion; alone, press Space to skip it. Choose it like a map: solo you play against a bot, and online the players split into a blue and an orange team.
 
 | Key | Action |
 |---|---|
@@ -55,6 +55,15 @@ The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each p
 ## Online races
 
 Choose **Play online with friends**, then create a room and share its link or 4-letter code. The host picks the map and starts the race. Races are 3 laps, and once the first car finishes the others have 60 seconds.
+
+### Championship
+
+Points carry over between the races and Car Soccer matches of a room. The host sets the length: 3, 5 or 10 rounds, or off. After the last round the winner is shown, and the next start begins a new championship.
+
+- **Race:** 10, 8, 6, 5, 4, 3, 2, 1 points by finishing place. Cars that do not finish get none.
+- **Car Soccer:** 8 points for a win, 3 for a loss, and 1 for each goal you score.
+
+A round the host ends early does not count. Players who leave get their points back if they return with the same name.
 
 ### Item boxes
 
@@ -132,6 +141,7 @@ tests/            Unit tests, including an autopilot that drives full laps
 ## Tuning
 
 - **Handling:** `src/config/car.ts`. For more drift, lower `grip` or `handbrakeGrip`; for tighter corners, raise `maxLateralAccel`. Nitro strength, duration and refill times are there too.
+- **Championship:** `src/config/cup.ts` sets the points and lengths.
 - **Damage:** `src/config/damage.ts` sets how hard a hit must be and how much performance it costs, when parts fall off and how fast the pits repair.
 - **Items:** `src/config/items.ts` sets the rows of boxes, the odds, and how strong each item is.
 - **Tracks:** `src/config/track.ts` sets each layout and how slippery it is. The tests check that corners are wide enough, slopes are gentle and sections do not overlap.
