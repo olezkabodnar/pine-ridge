@@ -2,6 +2,7 @@ import type { Vector3 } from 'three';
 import type { GameAudio } from '../audio/GameAudio';
 import { arenaCar, ballConfig, padConfig, REPLAY_TIME, replayConfig, TEAMS, type Team } from '../config/arena';
 import type { BotLevel } from '../config/bots';
+import { botLook, type CarLook } from '../config/garage';
 import type { View } from '../core/View';
 import { packSnapshot, unpackSnapshot, type BallEvent, type ClientMessage, type PlayerInfo, type RoomInfo } from '../net/protocol';
 import { RemoteCar } from '../net/RemoteCar';
@@ -98,12 +99,12 @@ export class ArenaMode {
     private readonly view: View,
     private readonly audio: GameAudio,
     private readonly hud: Hud,
-    private readonly hooks: { send(message: ClientMessage): void; soloOver(): void },
+    private readonly hooks: { send(message: ClientMessage): void; soloOver(): void; look(): CarLook },
   ) {
     this.drawing = new ArenaView(view.scene, this.pads);
     this.drawing.hide();
     this.camera = new ArenaCamera(view.camera);
-    this.rig = this.rigFor(0, 0);
+    this.rig = this.rigFor(0, 0, hooks.look());
     this.rig.hide();
   }
 
@@ -116,8 +117,13 @@ export class ArenaMode {
     this.view.setTheme(STADIUM_THEME);
     this.drawing.group.visible = true;
     this.team = 0;
-    this.useRig(this.rigFor(0, 0));
+    this.useRig(this.rigFor(0, 0, this.hooks.look()));
     this.resetRound();
+  }
+
+  /** The player changed the car while the stadium is shown. */
+  refreshLook(): void {
+    if (this.active && !this.isOnline) this.useRig(this.rigFor(0, 0, this.hooks.look()));
   }
 
   exit(): void {
@@ -131,8 +137,8 @@ export class ArenaMode {
     this.stop();
     this.solo = true;
     this.team = 0;
-    this.useRig(this.rigFor(0, 0));
-    this.addBot(BOT, 1, 'normal', new ArenaCar(1, 0), this.rigFor(1, 0), 'Bot');
+    this.useRig(this.rigFor(0, 0, this.hooks.look()));
+    this.addBot(BOT, 1, 'normal', new ArenaCar(1, 0), this.rigFor(1, 0, botLook(1)), 'Bot');
     this.begin(new Match());
   }
 
@@ -140,12 +146,12 @@ export class ArenaMode {
     this.stop();
     this.online = { room, me, sendIn: 0, ballIn: 0, lastBallAt: 0 };
     this.team = me.team;
-    this.useRig(this.rigFor(me.team, me.slot));
+    this.useRig(this.rigFor(me.team, me.slot, me.look));
     const match = new Match();
     if (room.match) match.sync(room.match);
     for (const player of room.players) {
       if (player.id === me.id || !player.racing) continue;
-      const rig = this.rigFor(player.team, player.slot);
+      const rig = this.rigFor(player.team, player.slot, player.look);
       rig.setName(player.name);
       rig.show();
       this.others.set(player.id, { player, rig, remote: new RemoteCar(this.kickoffCar(room, player).state) });
@@ -581,13 +587,14 @@ export class ArenaMode {
     return new ArenaCar(player.team, Math.max(0, mates.findIndex((p) => p.id === player.id)));
   }
 
-  private rigFor(team: Team, slot: number): CarRig {
+  private rigFor(team: Team, slot: number, look: CarLook): CarRig {
     const key = `${team}-${slot}`;
     let rig = this.rigs.get(key);
     if (!rig) {
       rig = new CarRig(this.view.scene, FLAT, false, TEAMS[team].color);
       this.rigs.set(key, rig);
     }
+    rig.setLook(look, TEAMS[team].color);
     return rig;
   }
 

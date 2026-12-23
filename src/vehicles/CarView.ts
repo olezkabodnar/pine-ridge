@@ -1,7 +1,9 @@
 import { Quaternion, Vector3, type Scene } from 'three';
 import { angleDelta, clamp, damp, lerp } from '../core/math';
 import { localVelocity, type CarState, type Controls } from '../physics/carPhysics';
-import { createCarModel, WHEEL_RADIUS, type CarModel } from './carModel';
+import type { CarLook } from '../config/garage';
+import { createCarModel, disposeCarModel, type CarModel } from './carModel';
+import { WHEEL_RADIUS } from './carParts';
 import type { Damage } from '../physics/damage';
 import { Debris } from './Debris';
 import { createDents } from './dents';
@@ -23,9 +25,9 @@ const UP = new Vector3(0, 1, 0);
 
 /** Draws one simulated car, with smoothing between simulation steps. */
 export class CarView {
-  readonly model: CarModel;
+  model: CarModel;
   readonly debris: Debris;
-  private readonly dent: (damage: Damage) => void;
+  private dent: (damage: Damage) => void;
   readonly pose: CarPose = { x: 0, y: 0, z: 0, heading: 0 };
   /** Which way the roof points, smoothed. */
   private readonly up = UP.clone();
@@ -39,12 +41,23 @@ export class CarView {
   /** How far through a flip the car is, from 0 to 1. */
   private flip = 0;
 
-  constructor(scene: Scene, private path: Ground, color?: number) {
-    this.model = createCarModel(color);
+  constructor(private readonly scene: Scene, private path: Ground, color?: number, look?: CarLook) {
+    this.model = createCarModel(color, look);
     this.dent = createDents(this.model.body);
     this.model.root.rotation.order = 'YXZ';
     scene.add(this.model.root);
     this.debris = new Debris(scene, path);
+  }
+
+  /** Swaps the whole car for one that looks different. */
+  setLook(look: CarLook, color: number): void {
+    const { visible } = this.model.root;
+    disposeCarModel(this.model);
+    this.model = createCarModel(color, look);
+    this.model.root.visible = visible;
+    this.model.root.rotation.order = 'YXZ';
+    this.dent = createDents(this.model.body);
+    this.scene.add(this.model.root);
   }
 
   setPath(path: Ground): void {

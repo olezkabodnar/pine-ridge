@@ -3,6 +3,7 @@ import {
   type Scene, type Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { DEFAULT_LOOK, sameLook, type CarLook } from '../config/garage';
 import { toCss } from '../config/players';
 import { clamp } from '../core/math';
 import { localVelocity, type CarState, type Controls } from '../physics/carPhysics';
@@ -34,17 +35,36 @@ export class CarRig {
   private readonly beams = createBeams();
   private readonly sparks = createSparks();
   private readonly paintwork = new Set<MeshStandardMaterial>();
+  private look = DEFAULT_LOOK;
   private ghost = false;
   private damage = noDamage();
 
-  constructor(scene: Scene, path: Ground, night: boolean, private readonly color: number) {
+  constructor(scene: Scene, path: Ground, night: boolean, private color: number) {
     this.view = new CarView(scene, path, color);
     this.tyres = new TyreEffects(scene);
     this.smoke = new EngineSmoke(scene);
-    this.root.traverse((o) => o instanceof Mesh && o.material instanceof MeshStandardMaterial && this.paintwork.add(o.material));
-    this.root.add(this.tag.sprite, this.bubble, this.beams, this.sparks);
+    this.fitOut();
     this.beams.visible = night;
     this.setName(null);
+  }
+
+  /** Everything around the car hangs on the car itself. */
+  private fitOut(): void {
+    this.paintwork.clear();
+    this.root.traverse((o) => o instanceof Mesh && o.material instanceof MeshStandardMaterial && this.paintwork.add(o.material));
+    this.root.add(this.tag.sprite, this.bubble, this.beams, this.sparks);
+  }
+
+  setLook(look: CarLook, color: number): void {
+    if (sameLook(look, this.look) && color === this.color) return;
+    this.look = look;
+    this.color = color;
+    // Taken off first, because they are used again
+    this.root.remove(this.tag.sprite, this.bubble, this.beams, this.sparks);
+    this.view.setLook(look, color);
+    this.fitOut();
+    this.ghost = false;
+    this.damage = noDamage();
   }
 
   get root() {

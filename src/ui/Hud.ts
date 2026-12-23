@@ -11,7 +11,7 @@ import { escapeHtml, formatDelta, formatTime } from './format';
 import { TrackPicker } from './TrackPicker';
 import { ITEM_ICONS, ITEM_NAMES } from './itemIcons';
 
-export type Screen = 'title' | 'online' | 'lobby' | 'racing' | 'paused';
+export type Screen = 'title' | 'garage' | 'online' | 'lobby' | 'racing' | 'paused';
 
 export interface StandingRow {
   name: string;
@@ -62,7 +62,7 @@ const template = `
   <div class="pit" data-id="pit" role="status"></div>
   <div class="count" data-id="count"></div>
   <section class="menu title-menu">
-    <h1 data-id="trackName"></h1>
+    <div class="heading"><h1 data-id="trackName"></h1><button data-id="garage" class="quiet">Garage</button></div>
     <p class="race-only">Time trial. <span data-id="titleBest"></span></p>
     <p class="arena-only">Drive the ball into the orange goal. Speed up to drive on the walls. Alone, you play one bot.</p>
     <div data-id="tracks"></div>
@@ -111,7 +111,7 @@ export class Hud {
 
   constructor(
     private readonly root: HTMLElement,
-    actions: { pickTrack(id: string): void; start(): void; online(): void; bots(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
+    actions: { pickTrack(id: string): void; start(): void; online(): void; bots(): void; garage(): void; resume(): void; restart(): void; endRace(): void; leave(): void },
   ) {
     root.innerHTML = template;
     root.querySelectorAll<HTMLElement>('[data-id]').forEach((e) => (this.el[e.dataset.id!] = e));
@@ -119,7 +119,7 @@ export class Hud {
     this.picker = new TrackPicker(actions.pickTrack);
     this.el.tracks.replaceWith(this.picker.element);
     // Blur after a click, so Space and Enter do not press the button again while driving.
-    for (const name of ['start', 'online', 'bots', 'resume', 'restart', 'endRace', 'leave'] as const) {
+    for (const name of ['start', 'online', 'bots', 'garage', 'resume', 'restart', 'endRace', 'leave'] as const) {
       this.el[name].addEventListener('click', () => {
         this.el[name].blur();
         actions[name]();

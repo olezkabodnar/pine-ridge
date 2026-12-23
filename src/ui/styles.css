@@ -110,11 +110,24 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 @keyframes pop { from { transform: scale(1.5); opacity: 0; } }
 
 .menu { position: absolute; display: none; pointer-events: auto; background: var(--cream); border-radius: 8px; padding: 32px 36px; }
-.title-menu, .online-menu, .lobby-menu { left: 6vw; bottom: 9vh; width: 460px; max-width: 88vw; border-left: 10px solid var(--orange); }
+.title-menu, .online-menu, .lobby-menu, .garage-menu { left: 6vw; bottom: 9vh; width: 460px; max-width: 88vw; border-left: 10px solid var(--orange); }
 .lobby-menu { bottom: 16px; padding-block: 24px; }
 .menu { max-height: calc(100vh - 32px); overflow-y: auto; }
 .title-menu { bottom: 4vh; padding-block: 24px; max-height: calc(96vh - 12px); }
 .title-menu h1 { font-size: 54px; }
+.heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.title-menu .heading button { width: auto; margin: 0; padding: 9px 16px; font-size: 18px; }
+.garage-menu { bottom: 16px; padding-block: 24px; }
+.garage-menu fieldset { margin: 14px 0 0; padding: 0; border: 0; }
+.garage-menu legend { padding: 0; font-size: 17px; font-weight: 700; }
+.choices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 6px; }
+.menu .choices button, .menu .paints button { justify-content: center; margin: 0; padding: 11px 4px; font-size: 16px; color: var(--ink); background: #e2d8c4; border: 3px solid transparent; }
+.menu .choices button:hover, .menu .paints button:hover { background: #d6cab2; }
+.menu.garage-menu button[aria-pressed='true'] { border-color: var(--ink); box-shadow: inset 0 0 0 2px var(--cream); }
+.paints { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; margin-top: 6px; }
+.menu .paints button { height: 40px; padding: 0; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25); }
+.menu .paints button:first-child { grid-column: span 2; }
+.garage-menu [data-id='garageDone'] { margin-top: 16px; }
 .title-menu button { margin-top: 16px; padding-block: 12px; }
 .title-menu .keys { margin-top: 12px; gap: 6px 14px; font-size: 15px; }
 /* Players next to the settings, so both fit on a small screen */
@@ -200,11 +213,11 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 kbd { display: inline-block; padding: 1px 7px; margin-right: 3px; font: inherit; font-size: 14px; border: 1px solid currentColor; border-radius: 4px; }
 .keys { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 20px; padding: 0; list-style: none; font-size: 16px; }
 
-:is([data-screen='title'], [data-screen='online'], [data-screen='lobby']) :is(.times, .standings, .map, .damage, .items, .dash, .pit, .warning, .message, .count) { display: none; }
+:is([data-screen='title'], [data-screen='online'], [data-screen='lobby'], [data-screen='garage']) :is(.times, .standings, .map, .damage, .items, .dash, .pit, .warning, .message, .count) { display: none; }
 [data-mode='solo'] .standings, [data-mode='solo'] [data-id='leave'], [data-mode='online'] [data-id='restart'] { display: none; }
 #hud:not([data-mode='online'][data-host='true']) [data-id='endRace'] { display: none; }
 /* Hidden but still laid out, because its size is measured. */
-:is([data-screen='title'], [data-screen='online'], [data-screen='lobby']) .mirror { visibility: hidden; }
+:is([data-screen='title'], [data-screen='online'], [data-screen='lobby'], [data-screen='garage']) .mirror { visibility: hidden; }
 [hidden] { display: none !important; }
 
 .score { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); display: flex; font-weight: 700; font-variant-numeric: tabular-nums; border-radius: 6px; overflow: hidden; }
@@ -216,11 +229,11 @@ kbd { display: inline-block; padding: 1px 7px; margin-right: 3px; font: inherit;
 .replay b { display: block; font-size: 32px; }
 .replay kbd { margin-left: 6px; }
 #hud:has(.replay:not([hidden])) :is(.dash, .message) { display: none; }
-:is([data-screen='title'], [data-screen='online'], [data-screen='lobby']) .replay { display: none; }
+:is([data-screen='title'], [data-screen='online'], [data-screen='lobby'], [data-screen='garage']) .replay { display: none; }
 [data-game='arena'] :is(.times, .standings, .map, .damage, .items, .pit, .warning, .mirror, .race-only),
 #hud:not([data-game='arena']) :is(.score, .arena-only) { display: none; }
-:is([data-screen='title'], [data-screen='online'], [data-screen='lobby']) .score { display: none; }
-[data-screen='title'] .title-menu, [data-screen='online'] .online-menu, [data-screen='lobby'] .lobby-menu, [data-screen='paused'] .pause-menu { display: block; }
+:is([data-screen='title'], [data-screen='online'], [data-screen='lobby'], [data-screen='garage']) .score { display: none; }
+[data-screen='title'] .title-menu, [data-screen='online'] .online-menu, [data-screen='lobby'] .lobby-menu, [data-screen='garage'] .garage-menu, [data-screen='paused'] .pause-menu { display: block; }
 [data-screen='paused'] .count { display: none; }
 
 @media (prefers-reduced-motion: reduce) { .count.visible { animation: none; } }

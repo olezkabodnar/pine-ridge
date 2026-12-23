@@ -1,6 +1,7 @@
 import { BOT_LEVELS, MAX_BOTS, type BotLevel } from '../config/bots';
 import { CUP_LENGTHS } from '../config/cup';
-import { cssColor, MAX_NAME_LENGTH } from '../config/players';
+import { paintOf } from '../config/garage';
+import { MAX_NAME_LENGTH, toCss } from '../config/players';
 import { ARENA_ID, ARENA_NAME, TEAMS } from '../config/arena';
 import { findTrack } from '../config/track';
 import type { PlayerInfo, RoomInfo } from '../net/protocol';
@@ -51,6 +52,7 @@ const template = `
     <div class="actions">
       <button data-id="startRace">Start race</button>
       <button data-id="team" class="quiet">Change team</button>
+      <button data-id="lobbyGarage" class="quiet">Garage</button>
       <button data-id="leaveRoom" class="quiet">Leave room</button>
     </div>
   </section>`;
@@ -64,6 +66,7 @@ export interface OnlineActions {
   setBots(count: number, level: BotLevel): void;
   startRace(): void;
   changeTeam(): void;
+  garage(): void;
   leave(): void;
 }
 
@@ -101,6 +104,7 @@ export class OnlineMenu {
       actions.startRace();
     });
     this.el.team.addEventListener('click', actions.changeTeam);
+    this.el.lobbyGarage.addEventListener('click', actions.garage);
     this.items = this.el.items as HTMLInputElement;
     this.items.addEventListener('change', () => actions.setItems(this.items.checked));
     const [bots, level] = [this.el.bots, this.el.botLevel] as HTMLSelectElement[];
@@ -145,6 +149,7 @@ export class OnlineMenu {
     this.el.itemsLabel.hidden = ballGame || !isHost || room.phase === 'racing';
     this.el.itemsHint.hidden = ballGame || !room.items || room.phase !== 'lobby';
 
+    this.el.lobbyGarage.hidden = room.phase === 'racing';
     this.el.team.hidden = !ballGame || room.phase === 'racing';
     this.el.team.textContent = `Move to the ${TEAMS[me.team ? 0 : 1].name.toLowerCase()} team`;
 
@@ -198,7 +203,7 @@ export class OnlineMenu {
           return e;
         };
         const swatch = document.createElement('i');
-        swatch.style.background = wasBallGame ? TEAMS[p.team].css : cssColor(p.slot);
+        swatch.style.background = wasBallGame ? TEAMS[p.team].css : toCss(paintOf(p));
         let detail = p.id === room.hostId ? 'Host' : '';
         if (showResults && p.racing) {
           if (wasBallGame) detail = `${p.goals} ${p.goals === 1 ? 'goal' : 'goals'}`;

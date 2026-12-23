@@ -4,7 +4,8 @@ import { GameAudio } from '../audio/GameAudio';
 import { ChaseCamera } from '../camera/ChaseCamera';
 import { QUICK_BOTS } from '../config/bots';
 import { ARENA_ID } from '../config/arena';
-import { cssColor, PLAYER_COLORS } from '../config/players';
+import { loadLook, paintOf, sameLook, saveLook, type CarLook } from '../config/garage';
+import { PLAYER_COLORS, toCss } from '../config/players';
 import { findTrack, TRACKS } from '../config/track';
 import { Keyboard, type Action } from '../input/Keyboard';
 import { itemConfig } from '../config/items';
@@ -27,6 +28,8 @@ import { Hud, type Screen } from '../ui/Hud';
 import { OnlineMenu } from '../ui/OnlineMenu';
 import { CarRig } from '../vehicles/CarRig';
 import { gearbox } from '../vehicles/gearbox';
+import { GarageMenu } from '../ui/GarageMenu';
+import { Showroom } from './Showroom';
 import { View } from './View';
 
 /** Longest frame that is simulated. After a longer stall the game slows down instead of jumping. */
@@ -76,6 +79,13 @@ export class Game {
   private bots: RaceBots | null = null;
   /** Set the room up for a race against bots as soon as it exists. */
   private wantsBots = false;
+  private readonly garage: GarageMenu;
+  private showroom: Showroom | null = null;
+  private look = loadLook();
+  /** Seat of this player. */
+  private slot = 0;
+  /** Where the garage was opened from. */
+  private beforeGarage: Screen = 'title';
   private screen: Screen = 'title';
   private previous: CarState;
   private shownDamage: Damage | null = null;
@@ -88,8 +98,8 @@ export class Game {
     this.view = new View(viewElement);
     const { scene } = this.view;
     this.world = this.worldFor(loadTrackChoice());
-    this.rig = this.rigFor(0);
-    this.opponents = new Opponents(this.path, (slot) => this.rigFor(slot));
+    this.rig = this.rigFor(0, this.look);
+    this.opponents = new Opponents(this.path, (player) => this.rigFor(player.slot, player.look));
     this.itemView = new ItemView(scene, this.path);
     this.camera = new ChaseCamera(this.view.camera);
 
@@ -101,6 +111,7 @@ export class Game {
       start: () => this.onAction('start'),
       online: () => this.openOnline(),
       bots: () => this.playWithBots(),
+      garage: () => this.openGarage(),
       resume: () => this.onAction('pause'),
       restart: () => this.onAction('restart'),
       endRace: () => this.room?.send({ t: 'end' }),
@@ -114,9 +125,11 @@ export class Game {
       setCup: (rounds) => this.room?.send({ t: 'cup', rounds }),
       setItems: (on) => this.room?.send({ t: 'items', on }),
       startRace: () => this.room?.send({ t: 'start' }),
+      garage: () => this.openGarage(),
       changeTeam: () => this.room?.send({ t: 'team' }),
       leave: () => this.leaveRoom(),
     });
+    this.garage = new GarageMenu(hudElement, { change: (look) => this.changeLook(look), close: () => this.closeGarage() });
     this.view.setMirrorFrame(this.hud.mirror);
     const keyboard = new Keyboard((action) => this.onAction(action));
     this.driver = () => keyboard.read();
@@ -124,6 +137,7 @@ export class Game {
     this.arena = new ArenaMode(this.view, this.audio, this.hud, {
       send: (message) => this.room?.send(message),
       soloOver: () => this.setScreen('title'),
+      look: () => this.look,
     });
     window.addEventListener('blur', () => this.screen === 'racing' && !this.isOnline && this.setScreen('paused'));
 
@@ -162,6 +176,7 @@ export class Game {
     else if (action === 'camera' && inRace && this.arena.active) this.arena.toggleBallCam();
     else if (action === 'item1' && this.screen === 'racing') this.useItem(0);
     else if (action === 'item2' && this.screen === 'racing') this.useItem(1);
+    else if (action === 'pause' && this.screen === 'garage') this.closeGarage();
     else if (action === 'pause' && inRace) this.setScreen(this.screen === 'paused' ? 'racing' : 'paused');
   }
 
@@ -182,6 +197,29 @@ export class Game {
     this.camera.snap({ ...sim.car, y: sim.projection.height });
   }
 
+  // Garage
+
+  private openGarage(): void {
+    this.beforeGarage = this.screen;
+    this.setScreen('garage');
+    this.changeLook(this.look);
+  }
+
+  private changeLook(look: CarLook): void {
+    this.look = look;
+    saveLook(look);
+    this.garage.show(look);
+    this.showroom ??= new Showroom();
+    this.showroom.setCar(look, paintOf({ slot: this.slot, look }));
+  }
+
+  private closeGarage(): void {
+    this.room?.send({ t: 'look', look: this.look });
+    this.useSlot(this.slot);
+    this.arena.refreshLook();
+    this.setScreen(this.beforeGarage);
+  }
+
   // Online rooms
 
   private openOnline(code?: string, problem?: string): void {
@@ -197,7 +235,7 @@ export class Game {
   }
 
   private joinRoom(name: string, code: string | undefined): void {
-    this.room = new RoomClient(name, code, {
+    this.room = new RoomClient(name, code, this.look, {
       onRoom: (room, me) => this.onRoom(room, me),
       onStart: (room, me) => this.beginOnline(room, me),
       onState: (id, packed) => (this.arena.isOnline ? this.arena.receiveState(id, packed, performance.now()) : this.opponents.receive(id, packed, performance.now())),
@@ -224,6 +262,8 @@ export class Game {
       }
       this.wantsBots = false;
     }
+    // The seat may be another one than before, or a change may have come too late for the last race
+    if (room.phase !== 'racing' && this.screen !== 'garage' && !sameLook(me.look, this.look)) this.room?.send({ t: 'look', look: this.look });
     if (!this.isOnline) this.setTrack(room.trackId);
     this.menu.showRoom(room, me);
     this.hud.setHost(room.hostId === me.id);
@@ -351,14 +391,14 @@ export class Game {
     }
 
     const rivals = this.opponents.list();
-    this.hud.setRivals(rivals.map((r) => ({ x: r.x, z: r.z, color: cssColor(r.player.slot) })));
+    this.hud.setRivals(rivals.map((r) => ({ x: r.x, z: r.z, color: toCss(paintOf(r.player)) })));
     online.standingsIn -= dt;
     if (online.standingsIn > 0) return;
     online.standingsIn = STANDINGS_INTERVAL;
     const mine = { player: online.me, progress: this.race.progress };
     const order = rank([mine, ...rivals].map((r) => ({ ...r, finish: r.player.finish })));
     online.order = order.map((o) => o.player);
-    this.hud.setStandings(order.map(({ player }) => ({ name: player.name, color: cssColor(player.slot), me: player.id === online.me.id })));
+    this.hud.setStandings(order.map(({ player }) => ({ name: player.name, color: toCss(paintOf(player)), me: player.id === online.me.id })));
   }
 
   // Items
@@ -491,13 +531,16 @@ export class Game {
     this.placeCar(new CarSimulation(world.path));
   }
 
-  private rigFor(slot: number): CarRig {
-    return (this.rigs[slot] ??= new CarRig(this.view.scene, this.path, this.world.theme.night, PLAYER_COLORS[slot]));
+  private rigFor(slot: number, look: CarLook): CarRig {
+    const rig = (this.rigs[slot] ??= new CarRig(this.view.scene, this.path, this.world.theme.night, PLAYER_COLORS[slot]));
+    rig.setLook(look, paintOf({ slot, look }));
+    return rig;
   }
 
   /** Switches to the car in this seat's colour. */
   private useSlot(slot: number): void {
-    const rig = this.rigFor(slot);
+    this.slot = slot;
+    const rig = this.rigFor(slot, this.look);
     if (rig !== this.rig) this.rig.hide();
     this.rig = rig;
     rig.setName(null);
@@ -528,6 +571,7 @@ export class Game {
   }
 
   private frame(dt: number): void {
+    if (this.screen === 'garage') return this.showroom?.render(this.view.renderer, dt);
     if (this.arena.active) return this.arena.frame(dt, this.screen, this.arenaDriver());
     const now = performance.now();
     const online = this.online;

@@ -1,5 +1,6 @@
 import type { MatchInfo } from '../arena/Match';
 import { MAX_BOTS, type BotLevel } from '../config/bots';
+import type { CarLook } from '../config/garage';
 import type { Team } from '../config/arena';
 import type { CarState, Controls } from '../physics/carPhysics';
 import type { ItemEvent } from '../items/ItemField';
@@ -14,6 +15,7 @@ export interface PlayerInfo {
   bot: boolean;
   /** Seat in the room: decides colour and grid position. */
   slot: number;
+  look: CarLook;
   /** False for someone who joined during a race and is waiting for the next one. */
   racing: boolean;
   /** Total race time in seconds, once finished. */
@@ -55,7 +57,9 @@ export type BallEvent =
   | { k: 'pad'; round: number; i: number };
 
 export type ClientMessage =
-  | { t: 'join'; name: string; code?: string }
+  | { t: 'join'; name: string; code?: string; look?: CarLook }
+  /** Changes how this player's car looks. Not during a race. */
+  | { t: 'look'; look: CarLook }
   | { t: 'start' }
   /** The host ends the race early. */
   | { t: 'end' }

@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_LEVELS, BOT_NAMES, MAX_BOTS, type BotLevel } from '../src/config/bots';
+import { botLook, cleanLook } from '../src/config/garage';
 import { CUP_LENGTHS, DEFAULT_CUP_LENGTH } from '../src/config/cup';
 import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS } from '../src/config/players';
 import { Match } from '../src/arena/Match';
@@ -60,7 +61,7 @@ export class Rooms {
   handle(client: Client, message: unknown): void {
     if (typeof message !== 'object' || message === null) return;
     const m = message as Record<string, unknown>;
-    if (m.t === 'join') return this.join(client, m.name, m.code);
+    if (m.t === 'join') return this.join(client, m.name, m.code, m.look);
 
     const seat = this.seats.get(client);
     if (!seat) return;
@@ -91,6 +92,9 @@ export class Rooms {
     } else if (m.t === 'cup' && isHost && room.phase !== 'racing' && CUP_LENGTHS.includes(m.rounds as number)) {
       room.cup.rounds = m.rounds as number;
       if (m.rounds === 0) this.resetCup(room);
+      this.broadcastRoom(room);
+    } else if (m.t === 'look' && room.phase !== 'racing') {
+      player.look = cleanLook(m.look);
       this.broadcastRoom(room);
     } else if (m.t === 'team' && room.phase !== 'racing') {
       player.team = player.team ? 0 : 1;
@@ -130,7 +134,7 @@ export class Rooms {
     if (!this.endIfDone(room)) this.broadcastRoom(room);
   }
 
-  private join(client: Client, name: unknown, code: unknown): void {
+  private join(client: Client, name: unknown, code: unknown, look: unknown): void {
     if (this.seats.has(client)) return;
     let room: Room | undefined;
     if (code === undefined) {
@@ -148,7 +152,7 @@ export class Rooms {
     const cleaned = cleanName(name);
     const points = room.left.get(cleaned) ?? 0;
     room.left.delete(cleaned);
-    const player: PlayerInfo = { id: randomUUID(), name: cleaned, bot: false, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: smallerTeam(humans), goals: 0 };
+    const player: PlayerInfo = { id: randomUUID(), name: cleaned, look: cleanLook(look), bot: false, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: smallerTeam(humans), goals: 0 };
     room.hostId ||= player.id;
     room.players.push(player);
     this.syncBots(room);
@@ -167,7 +171,7 @@ export class Rooms {
     while (room.players.length - humans.length < wanted) {
       const name = BOT_NAMES.find((n) => !room.players.some((p) => p.bot && p.name === n))!;
       const points = room.left.get(`bot:${name}`) ?? 0;
-      room.players.push({ id: randomUUID(), name, bot: true, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: 0, goals: 0 });
+      room.players.push({ id: randomUUID(), name, look: botLook(BOT_NAMES.indexOf(name)), bot: true, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: 0, goals: 0 });
     }
     // After a match the teams stay as they were, so the result still makes sense
     const sorted = [...humans];

@@ -1,3 +1,4 @@
+import type { CarLook } from '../config/garage';
 import type { ItemEvent } from '../items/ItemField';
 import { SOCKET_PATH, type BallEvent, type ClientMessage, type PlayerInfo, type RoomInfo, type ServerMessage } from './protocol';
 
@@ -18,10 +19,10 @@ export class RoomClient {
   private room: RoomInfo | null = null;
   private ended = false;
 
-  constructor(name: string, code: string | undefined, private readonly events: RoomEvents) {
+  constructor(name: string, code: string | undefined, look: CarLook, private readonly events: RoomEvents) {
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
     this.socket = new WebSocket(`${protocol}://${location.host}${SOCKET_PATH}`);
-    this.socket.onopen = () => this.send({ t: 'join', name, code });
+    this.socket.onopen = () => this.send({ t: 'join', name, code, look });
     this.socket.onmessage = (e) => this.receive(JSON.parse(e.data) as ServerMessage);
     this.socket.onclose = () => this.end(this.room ? 'Connection to the room was lost.' : 'Could not reach the game server.');
   }

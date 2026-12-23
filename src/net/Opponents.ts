@@ -20,14 +20,14 @@ interface Opponent {
 export class Opponents {
   private readonly cars = new Map<string, Opponent>();
 
-  constructor(public path: TrackPath, private readonly rigFor: (slot: number) => CarRig) {}
+  constructor(public path: TrackPath, private readonly rigFor: (player: PlayerInfo) => CarRig) {}
 
   /** Puts everyone on the grid for a new race. */
   begin(players: PlayerInfo[]): void {
     this.clear();
     for (const player of players) {
       const start = new CarSimulation(this.path, gridPlace(player.slot)).car;
-      const rig = this.rigFor(player.slot);
+      const rig = this.rigFor(player);
       rig.setName(player.name);
       rig.show();
       this.cars.set(player.id, { player, rig, remote: new RemoteCar(start), damage: noDamage(), shown: start });
