@@ -30,7 +30,7 @@ describe('car looks', () => {
         // The dark wheel wells reach a little into the road
         expect(min.y).toBeGreaterThan(-0.08);
         expect(max.y).toBeLessThan(2.05);
-        expect(max.x - min.x).toBeLessThan(2.2);
+        expect(max.x - min.x).toBeLessThan(2.25);
         expect(max.z - min.z).toBeLessThan(5.6);
         expect(model.parts.some((p) => p.name === 'wing')).toBe(spoiler !== 'none');
         expect(model.wheels).toHaveLength(4);

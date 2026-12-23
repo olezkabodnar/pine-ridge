@@ -41,7 +41,7 @@ export const bodyShapes: Record<BodyId, BodyShape> = {
     pillars: [[[0.61, 1.3, 0.1], [0.72, 0.87, 0.95], 0.09], [[0.61, 1.29, -0.8], [0.7, 0.93, -1.45], 0.12], [[0.63, 1.3, -0.42], [0.76, 0.9, -0.48], 0.09]],
     headlights: 0.52,
     mirrors: { y: 0.99, z: 0.62 },
-    deck: { y: 0.92, z: -1.98, rise: 1 },
+    deck: { y: 1.03, z: -1.88, rise: 0.8 },
   },
   hatch: {
     hull: [

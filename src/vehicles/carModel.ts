@@ -7,6 +7,7 @@ import { DEFAULT_LOOK, type CarLook } from '../config/garage';
 import { merge, paint } from '../core/geometry';
 import type { Zone } from '../physics/damage';
 import { bodyShapes } from './bodies';
+import { coupeGeometry, type CoupePart } from './coupeModel';
 import { spoilerGeometry, wheelGeometry, WHEEL_RADIUS } from './carParts';
 import { bar, box, loft, mirrored, topAt, type Section } from './shapes';
 
@@ -55,13 +56,6 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
 
   const cream = 0xf1e9d8;
   const dark = 0x24262b;
-  /** How far the doors stick out more than on the coupe. */
-  const wider = hull[3][2] - 0.93;
-  const extras = shape.extras?.(color, dark);
-  /** Thin racing stripe on top of a body. */
-  const stripe = (sections: readonly Section[], width: number) =>
-    loft(sections.map(([z, , , , , , top]) => [z, width, width, width, top - 0.02, top - 0.003, top + 0.01]), cream);
-  const hood: Section[] = [windscreen, ...hull.map((s) => s[0]).filter((z) => z > windscreen + 0.05)].map((z) => [z, 0, 0, 0, 0, 0, topAt(hull, z)]);
   const add = (parts: BufferGeometry[], options: ConstructorParameters<typeof MeshStandardMaterial>[0], parent = body) => {
     const material = new MeshStandardMaterial({ vertexColors: true, flatShading: true, side: DoubleSide, ...options });
     const mesh = new Mesh(merge(parts), material);
@@ -71,63 +65,89 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
   };
   const gloss = { roughness: 0.32, metalness: 0.15 };
   const matte = { roughness: 0.75 };
+  const windows = { roughness: 0.12, metalness: 0.5 };
+  const headlamps = { emissive: 0xffe9b8, emissiveIntensity: 1.1 };
+  const taillamps = { emissive: 0xff1c10, emissiveIntensity: 0.35 };
 
-  // Painted bodywork
-  add(
-    [
-      loft(hull, color),
-      loft(roof, color),
-      ...shape.pillars.flatMap(([[x, y, z], [x2, y2, z2], thickness]) => mirrored((s) => bar([s * x, y, z], [s * x2, y2, z2], thickness, color))),
-      ...(extras?.painted ?? []),
-      ...[-1, 1].flatMap((s) =>
-        [-WHEEL_Z, WHEEL_Z].map((z) =>
-          paint(new TorusGeometry(0.45, 0.07, 4, 10, Math.PI).rotateY(Math.PI / 2).translate(s * 0.93, WHEEL_RADIUS, z), color),
+  const isCoupe = look.body === 'coupe';
+  /** The same material in a part of the coupe model. */
+  const coupe = (part: CoupePart, parent = body) => {
+    const get = (material: Parameters<typeof coupeGeometry>[1], paintedIn: number) => coupeGeometry(part, material, paintedIn);
+    const addSome = (parts: BufferGeometry[], options: Parameters<typeof add>[1]) => (parts.length ? add(parts, options, parent) : null);
+    addSome(get('paint', color), gloss);
+    addSome([...get('trim', dark), ...get('stripe', cream), ...get('metal', 0xa7abb0)], matte);
+    addSome(get('glass', 0x22323c), windows);
+    addSome(get('headlights', 0xfff3d2), headlamps);
+    return addSome(get('taillights', 0xa01818), taillamps);
+  };
+
+  /** Bodies made in code. Returns the material of the brake lights. */
+  const buildBody = () => {
+    /** How far the doors stick out more than on the coupe. */
+    const wider = hull[3][2] - 0.93;
+    const extras = shape.extras?.(color, dark);
+    /** Thin racing stripe on top of a body. */
+    const stripe = (sections: readonly Section[], width: number) =>
+      loft(sections.map(([z, , , , , , top]) => [z, width, width, width, top - 0.02, top - 0.003, top + 0.01]), cream);
+    const hood: Section[] = [windscreen, ...hull.map((s) => s[0]).filter((z) => z > windscreen + 0.05)].map((z) => [z, 0, 0, 0, 0, 0, topAt(hull, z)]);
+    // Painted bodywork
+    add(
+      [
+        loft(hull, color),
+        loft(roof, color),
+        ...shape.pillars.flatMap(([[x, y, z], [x2, y2, z2], thickness]) => mirrored((s) => bar([s * x, y, z], [s * x2, y2, z2], thickness, color))),
+        ...(extras?.painted ?? []),
+        ...[-1, 1].flatMap((s) =>
+          [-WHEEL_Z, WHEEL_Z].map((z) =>
+            paint(new TorusGeometry(0.45, 0.07, 4, 10, Math.PI).rotateY(Math.PI / 2).translate(s * 0.93, WHEEL_RADIUS, z), color),
+          ),
         ),
-      ),
-    ],
-    gloss,
-  );
+      ],
+      gloss,
+    );
 
-  // Trim, stripes and other matte parts
-  add(
-    [
-      stripe(roof, 0.12),
-      stripe(hood, 0.14),
-      ...(extras?.trim ?? []),
-      ...mirrored((s) => paint(new CylinderGeometry(0.25, 0.25, 0.03, 16).rotateZ(Math.PI / 2).translate(s * (0.915 + wider * 1.6), 0.62, 0.05), cream)),
-      ...mirrored((s) => box(0.03, 0.03, 0.16, s * (0.9 + wider), 0.79, -0.3, dark)),
-      ...mirrored((s) => box(0.012, 0.5, 0.02, s * (0.927 + wider), 0.52, 0.72, dark)),
-      ...mirrored((s) => box(0.012, 0.5, 0.02, s * (0.93 + wider), 0.52, -0.52, dark)),
-      ...mirrored((s) => box(0.1, 0.09, 2.0, s * 0.9, 0.2, 0, dark)),
-      ...mirrored((s) => box(0.22, 0.02, 0.3, s * (look.body === 'muscle' ? 0.55 : 0.38), topAt(hull, 1.2) + 0.012, 1.2, dark)),
-      box(1.3, 0.16, 0.12, 0, 0.32, back + 0.03, dark),
-      ...[-0.45, -0.15, 0.15, 0.45].map((x) => box(0.03, 0.16, 0.24, x, 0.27, back + 0.03, dark)),
-      box(1.5, 0.17, 0.04, 0, 0.72, back + 0.01, dark),
-      box(0.46, 0.13, 0.04, 0, 0.51, back, cream),
-      ...mirrored((s) => paint(new CylinderGeometry(0.065, 0.065, 0.2, 10).rotateX(Math.PI / 2).translate(s * 0.42, 0.34, back - 0.03), 0xa7abb0)),
-      ...[-1, 1].flatMap((s) =>
-        [-WHEEL_Z, WHEEL_Z].map((z) =>
-          paint(new CylinderGeometry(0.43, 0.43, 0.3, 18).rotateZ(Math.PI / 2).translate(s * 0.82, WHEEL_RADIUS, z), 0x131417),
+    // Trim, stripes and other matte parts
+    add(
+      [
+        stripe(roof, 0.12),
+        stripe(hood, 0.14),
+        ...(extras?.trim ?? []),
+        ...mirrored((s) => paint(new CylinderGeometry(0.25, 0.25, 0.03, 16).rotateZ(Math.PI / 2).translate(s * (0.915 + wider * 1.6), 0.62, 0.05), cream)),
+        ...mirrored((s) => box(0.03, 0.03, 0.16, s * (0.9 + wider), 0.79, -0.3, dark)),
+        ...mirrored((s) => box(0.012, 0.5, 0.02, s * (0.927 + wider), 0.52, 0.72, dark)),
+        ...mirrored((s) => box(0.012, 0.5, 0.02, s * (0.93 + wider), 0.52, -0.52, dark)),
+        ...mirrored((s) => box(0.1, 0.09, 2.0, s * 0.9, 0.2, 0, dark)),
+        ...mirrored((s) => box(0.22, 0.02, 0.3, s * (look.body === 'muscle' ? 0.55 : 0.38), topAt(hull, 1.2) + 0.012, 1.2, dark)),
+        box(1.3, 0.16, 0.12, 0, 0.32, back + 0.03, dark),
+        ...[-0.45, -0.15, 0.15, 0.45].map((x) => box(0.03, 0.16, 0.24, x, 0.27, back + 0.03, dark)),
+        box(1.5, 0.17, 0.04, 0, 0.72, back + 0.01, dark),
+        box(0.46, 0.13, 0.04, 0, 0.51, back, cream),
+        ...mirrored((s) => paint(new CylinderGeometry(0.065, 0.065, 0.2, 10).rotateX(Math.PI / 2).translate(s * 0.42, 0.34, back - 0.03), 0xa7abb0)),
+        ...[-1, 1].flatMap((s) =>
+          [-WHEEL_Z, WHEEL_Z].map((z) =>
+            paint(new CylinderGeometry(0.43, 0.43, 0.3, 18).rotateZ(Math.PI / 2).translate(s * 0.82, WHEEL_RADIUS, z), 0x131417),
+          ),
         ),
-      ),
-    ],
-    matte,
-  );
+      ],
+      matte,
+    );
 
-  // Windows
-  add(
-    [
-      loft(shape.glass, 0x22323c),
-    ],
-    { roughness: 0.12, metalness: 0.5 },
-  );
+    // Windows
+    add(
+      [
+        loft(shape.glass, 0x22323c),
+      ],
+      windows,
+    );
 
-  // Lights
-  add(
-    mirrored((s) => paint(new BoxGeometry(0.34, 0.1, 0.1).rotateY(s * 0.3).translate(s * 0.55, shape.headlights, front - 0.03), 0xfff3d2)),
-    { emissive: 0xffe9b8, emissiveIntensity: 1.1 },
-  );
-  const tail = add(mirrored((s) => box(0.42, 0.09, 0.05, s * 0.5, 0.73, back - 0.005, 0xa01818)), { emissive: 0xff1c10, emissiveIntensity: 0.35 });
+    // Lights
+    add(
+      mirrored((s) => paint(new BoxGeometry(0.34, 0.1, 0.1).rotateY(s * 0.3).translate(s * 0.55, shape.headlights, front - 0.03), 0xfff3d2)),
+      headlamps,
+    );
+    return add(mirrored((s) => box(0.42, 0.09, 0.05, s * 0.5, 0.73, back - 0.005, 0xa01818)), taillamps);
+  };
+  const tail = (isCoupe ? coupe('body') : buildBody())!;
 
   // Parts that can come off
   const parts: LoosePart[] = [];
@@ -137,25 +157,32 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
     parts.push({ name, object, zone, threshold: damageConfig.partLoss[name] });
     return object;
   };
-  const spoiler = spoilerGeometry(look.spoiler, shape.deck, color, dark);
+  if (isCoupe && look.spoiler === 'wing') coupe('wing', loose('wing', 'rear'));
+  const spoiler = isCoupe && look.spoiler === 'wing' ? null : spoilerGeometry(look.spoiler, shape.deck, color, dark);
   if (spoiler) {
     const wing = loose('wing', 'rear');
     add(spoiler.painted, gloss, wing);
     add(spoiler.trim, matte, wing);
   }
-  add(
-    [
-      box(1.74, 0.05, 0.4, 0, 0.2, front - 0.09, dark),
-      box(1.0, 0.16, 0.06, 0, 0.38, front - 0.01, dark),
-      box(0.8, 0.02, 0.07, 0, 0.36, front, 0x6d7276),
-      box(0.8, 0.02, 0.07, 0, 0.41, front, 0x6d7276),
-    ],
-    matte,
-    loose('bumper', 'front'),
-  );
-  // Local +X is the driver's left
-  add([box(0.2, 0.13, 0.12, 0.95, shape.mirrors.y, shape.mirrors.z, color)], gloss, loose('mirror', 'left'));
-  add([box(0.2, 0.13, 0.12, -0.95, shape.mirrors.y, shape.mirrors.z, color)], gloss, loose('mirror', 'right'));
+  if (isCoupe) {
+    coupe('bumper', loose('bumper', 'front'));
+    coupe('mirrorLeft', loose('mirror', 'left'));
+    coupe('mirrorRight', loose('mirror', 'right'));
+  } else {
+    add(
+      [
+        box(1.74, 0.05, 0.4, 0, 0.2, front - 0.09, dark),
+        box(1.0, 0.16, 0.06, 0, 0.38, front - 0.01, dark),
+        box(0.8, 0.02, 0.07, 0, 0.36, front, 0x6d7276),
+        box(0.8, 0.02, 0.07, 0, 0.41, front, 0x6d7276),
+      ],
+      matte,
+      loose('bumper', 'front'),
+    );
+    // Local +X is the driver's left
+    add([box(0.2, 0.13, 0.12, 0.95, shape.mirrors.y, shape.mirrors.z, color)], gloss, loose('mirror', 'left'));
+    add([box(0.2, 0.13, 0.12, -0.95, shape.mirrors.y, shape.mirrors.z, color)], gloss, loose('mirror', 'right'));
+  }
 
   // Nitro flames, with a bright core inside each
   const flame = merge([
@@ -167,14 +194,17 @@ export function createCarModel(color = 0xe0662b, look: Omit<CarLook, 'color'> = 
   });
   const flames = [-1, 1].map((s) => {
     const mesh = new Mesh(flame, flameMaterial);
-    mesh.position.set(s * 0.42, 0.34, back - 0.13);
+    mesh.position.set(s * (isCoupe ? 0.45 : 0.42), 0.34, back - 0.13);
     mesh.visible = false;
     root.add(mesh);
     return mesh;
   });
 
   // Wheels
-  const wheel = wheelGeometry(look.wheels);
+  // The coupe has real wheel arches, so its own wheel can be open between the spokes
+  const wheel = isCoupe && look.wheels === 'spoke'
+    ? merge([...coupeGeometry('wheel', 'rubber', 0x222327), ...coupeGeometry('wheel', 'rim', 0xd6d8da)])
+    : wheelGeometry(look.wheels);
   const wheelMaterial = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.65 });
   const wheels = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([x, z]) => {
     const steer = new Group();
