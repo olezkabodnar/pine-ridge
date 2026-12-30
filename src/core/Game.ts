@@ -13,6 +13,7 @@ import { PLAYER_COLORS, RACE_LAPS, toCss } from '../config/players';
 import { driftCar } from '../config/drift';
 import { findTrack, TRACKS } from '../config/track';
 import { Keyboard, type Action } from '../input/Keyboard';
+import { Touch } from '../input/Touch';
 import { itemConfig } from '../config/items';
 import { ItemField, type ItemEvent, type ItemHit } from '../items/ItemField';
 import { ItemView } from '../items/ItemView';
@@ -100,6 +101,7 @@ export class Game {
   private readonly audio = new GameAudio();
   private readonly hud: Hud;
   private readonly hub: Hub;
+  private readonly touch: Touch;
   /** The room this player is in, whether or not a race is on. */
   private party: { room: RoomInfo; me: PlayerInfo } | null = null;
   private readonly lineUp: PartyLineUp;
@@ -166,9 +168,11 @@ export class Game {
     this.view.setMirrorFrame(this.hud.mirror);
     this.setGraphics(this.graphics);
     this.showSound();
-    const keyboard = new Keyboard((action) => this.onAction(action));
-    this.driver = () => keyboard.read();
-    this.arenaDriver = () => keyboard.readArena();
+    // Guests in a room do not start the race themselves, so any touch may switch the sound on
+    this.touch = new Touch(hudElement, (action) => this.onAction(action), () => this.audio.start());
+    const keyboard = new Keyboard((action) => this.onAction(action), () => this.touch.show(false));
+    this.driver = () => (this.touch.active ? this.touch.read() : keyboard.read());
+    this.arenaDriver = () => (this.touch.active ? this.touch.readArena() : keyboard.readArena());
     this.arena = new ArenaMode(this.view, this.audio, this.hud, {
       send: (message) => this.room?.send(message),
       soloOver: () => this.setScreen('title'),
@@ -180,7 +184,10 @@ export class Game {
       showParty: (dt) => this.lineUp.update(this.view.camera, dt),
     });
     this.village.setGraphics(this.graphics);
-    window.addEventListener('blur', () => this.screen === 'racing' && !this.isOnline && this.setScreen('paused'));
+    const pause = () => this.screen === 'racing' && !this.isOnline && this.setScreen('paused');
+    window.addEventListener('blur', pause);
+    // Phones that switch to another app do not always tell the page it lost focus
+    document.addEventListener('visibilitychange', () => document.hidden && pause());
 
     this.sim = new CarSimulation(this.path);
     this.previous = { ...this.sim.car };
@@ -346,6 +353,7 @@ export class Game {
 
   private startChosen(): void {
     if (this.joining) return;
+    if (this.touch.active) this.touch.goFullscreen();
     if (this.party) this.room?.send({ t: 'start' });
     else if (this.mode === 'race') this.joinRoom(undefined, true);
     else this.beginSolo();

@@ -11,7 +11,7 @@ const root = resolve(process.env.DIST_DIR ?? fileURLToPath(new URL('../dist', im
 const port = Number(process.env.PORT ?? 3000);
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.glb': 'model/gltf-binary', '.mp3': 'audio/mpeg',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.glb': 'model/gltf-binary', '.mp3': 'audio/mpeg',
 };
 
 const server = createServer(async (request, response) => {

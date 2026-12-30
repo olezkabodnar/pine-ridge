@@ -1,3 +1,5 @@
+import { isTouchDevice } from '../input/device';
+
 export interface GraphicsPreset {
   id: 'low' | 'medium' | 'high' | 'ultra';
   name: string;
@@ -30,13 +32,19 @@ const KEY = 'graphics';
 
 export const findGraphics = (id: unknown): GraphicsPreset => GRAPHICS.find((g) => g.id === id) ?? DEFAULT;
 
-export const pixelRatioFor = (preset: GraphicsPreset, screen: number): number => Math.min(screen * preset.resolution, preset.maxPixelRatio);
+/** Phones are small and very sharp, so one drawn pixel per CSS pixel would look like a mosaic there. */
+export const pixelRatioFor = (preset: GraphicsPreset, screen: number, phone = false): number =>
+  Math.min(screen * preset.resolution, preset.maxPixelRatio * (phone ? 1.5 : 1));
+
+/** Phones start with the lightest look. */
+const standard = (): GraphicsPreset => (isTouchDevice() ? GRAPHICS[0] : DEFAULT);
 
 export function loadGraphics(): GraphicsPreset {
   try {
-    return findGraphics(localStorage.getItem(KEY));
+    const saved = localStorage.getItem(KEY);
+    return GRAPHICS.find((g) => g.id === saved) ?? standard();
   } catch {
-    return DEFAULT;
+    return standard();
   }
 }
 

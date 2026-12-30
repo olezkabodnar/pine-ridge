@@ -61,14 +61,14 @@ const template = `
       <text data-id="rearText" x="75" y="160"/>
     </svg>
   </section>
-  <section class="items" data-id="items" aria-label="Items">${ITEM_KEYS.map(() => '<div class="panel item"></div>').join('')}</section>
+  <section class="items" data-id="items" aria-label="Items">${ITEM_KEYS.map((_, i) => `<div class="panel item" data-tap="item${i + 1}"></div>`).join('')}</section>
   <section class="panel dash" aria-label="Speed">
     <div class="rpm" data-id="rpm">${'<i></i>'.repeat(RPM_LIGHTS)}</div>
     <div class="speed"><span data-id="speed">0</span><small>km/h</small><b data-id="gear">1</b></div>
     <div class="nitro">Nitro <div><i data-id="nitro"></i></div></div>
   </section>
   <section class="score" aria-label="Score"><b class="blue" data-id="scoreBlue">0</b><span data-id="clock">3:00</span><b class="orange" data-id="scoreOrange">0</b></section>
-  <section class="replay" data-id="replay" hidden><b>Replay</b><span data-id="replayText"></span><span data-id="replaySkip"><kbd>Space</kbd> skip</span></section>
+  <section class="replay" data-id="replay" hidden><b>Replay</b><span data-id="replayText"></span><span data-id="replaySkip" data-hold="jump"><kbd>Space</kbd> skip</span></section>
   <div class="message" data-id="message" role="status"></div>
   <div class="warning" data-id="warning" role="alert"></div>
   <div class="chain" data-id="chain" hidden><b data-id="chainPoints"></b><span data-id="chainTimes"></span><i data-id="chainHold"></i></div>
@@ -115,6 +115,7 @@ export class Hud {
     this.el.pauseGraphics.replaceWith(this.graphics.element);
     this.chat = new Chat(actions.chat);
     this.el.pauseChat.replaceWith(this.chat.element);
+    this.villageMap.element.dataset.tap = 'camera';
     this.el.villageMap.replaceWith(this.villageMap.element);
     // Blur after a click, so Space and Enter do not press the button again while driving.
     for (const name of ['resume', 'restart', 'toMenu', 'endRace', 'leaveRace', 'pauseSound'] as const) {

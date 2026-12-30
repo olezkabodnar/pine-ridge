@@ -5,6 +5,9 @@ const SCALE = 0.5;
 /** Metres shown from edge to edge of the small map. */
 const WINDOW = 620;
 const SIZE = 230;
+/** On phones. */
+const SMALL = 112;
+const isSmall = () => Math.min(window.innerWidth, window.innerHeight) < 520;
 
 /** A round-the-car map, and a big one of the whole village. North is up. */
 export class VillageMiniMap {
@@ -21,6 +24,7 @@ export class VillageMiniMap {
     credit.textContent = '© OpenStreetMap contributors';
     this.element.append(this.canvas, credit);
     this.resize();
+    window.addEventListener('resize', () => this.resize());
   }
 
   /** Draws the whole village once. Later only a part of it is copied. */
@@ -99,8 +103,8 @@ export class VillageMiniMap {
 
   private resize(): void {
     const ratio = Math.min(2, window.devicePixelRatio);
-    const height = this.big ? Math.min(900, window.innerHeight - 90) : SIZE;
-    const width = this.big ? (height * this.half.x) / this.half.z : SIZE;
+    const height = this.big ? Math.min(900, window.innerHeight - (isSmall() ? 40 : 90), ((window.innerWidth - 24) * this.half.z) / this.half.x) : isSmall() ? SMALL : SIZE;
+    const width = this.big ? (height * this.half.x) / this.half.z : height;
     this.canvas.width = Math.round(width * ratio);
     this.canvas.height = Math.round(height * ratio);
     this.canvas.style.width = `${width}px`;

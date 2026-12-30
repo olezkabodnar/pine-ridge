@@ -9,7 +9,7 @@ const DRIVING = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Key
 export class Keyboard {
   private readonly held = new Set<string>();
 
-  constructor(onAction: (action: Action) => void) {
+  constructor(onAction: (action: Action) => void, onDrive: () => void = () => {}) {
     window.addEventListener('keydown', (e) => {
       // Leave typing and focused buttons alone
       const { target } = e;
@@ -17,7 +17,10 @@ export class Keyboard {
       if (target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       this.held.add(e.code);
-      if (DRIVING.has(e.code)) e.preventDefault();
+      if (DRIVING.has(e.code)) {
+        e.preventDefault();
+        onDrive();
+      }
       const action = ACTIONS[e.code];
       if (action && !e.repeat) {
         e.preventDefault();

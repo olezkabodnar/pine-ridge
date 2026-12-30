@@ -3,6 +3,7 @@ import {
   PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, SpotLight, Vector3, WebGLRenderer, type Object3D,
 } from 'three';
 import { findGraphics, pixelRatioFor, type GraphicsPreset } from '../config/graphics';
+import { isTouchDevice } from '../input/device';
 import type { Theme } from '../tracks/themes';
 import { TAG_LAYER } from '../vehicles/nameTag';
 import { Mirror } from './Mirror';
@@ -23,6 +24,7 @@ export class View {
   private readonly mirror = new Mirror();
   private mirrorFrame: HTMLElement | null = null;
   private graphics = findGraphics('high');
+  private readonly phone = isTouchDevice();
 
   constructor(container: HTMLElement) {
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -118,9 +120,11 @@ export class View {
   }
 
   private resize(): void {
-    this.renderer.setPixelRatio(pixelRatioFor(this.graphics, window.devicePixelRatio));
+    this.renderer.setPixelRatio(pixelRatioFor(this.graphics, window.devicePixelRatio, this.phone));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    // Held upright, a phone would hardly show anything beside the car
+    this.camera.zoom = Math.min(1, Math.max(0.6, this.camera.aspect));
     this.camera.updateProjectionMatrix();
     if (this.mirrorFrame) this.mirror.place(this.mirrorFrame.getBoundingClientRect(), this.renderer.getPixelRatio() * this.graphics.mirrorScale);
   }

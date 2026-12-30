@@ -87,6 +87,10 @@ const template = `
         <li><kbd>Space</kbd> jump, again in the air to jump higher or flip</li><li><kbd>Shift</kbd> nitro, also to fly</li>
         <li><kbd>E</kbd> handbrake</li><li><kbd>C</kbd> camera</li><li><kbd>R</kbd> restart</li><li><kbd>Esc</kbd> pause</li>
       </ul>
+      <ul class="keys touch-keys">
+        <li>Left thumb: slide to steer</li><li>Right thumb: gas and brake</li>
+        <li>Drift and Nitro keep the gas down too</li><li>Tap an item or the map to use it</li>
+      </ul>
     </section>
     <main class="hub-main">
       <h1 data-id="title"></h1>

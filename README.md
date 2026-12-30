@@ -90,6 +90,17 @@ The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each p
 | Esc or P | Pause |
 | M | Sound on or off |
 
+### Phones and tablets
+
+Open the game's address in the phone's browser. Buttons show up on the screen with the first touch, and go away when a driving key is pressed.
+
+- Slide your left thumb on the pad to steer: further from the middle turns more. The right thumb has the gas, the brake, Drift and Nitro, and can slide from one to the next. Drift and Nitro keep the gas down too.
+- Tap an item to use it, and the map to see the whole village. The arrow at the top brings the car back to the road in free ride.
+- The game starts in full screen and sideways where the browser allows it. Safari on iPhone does not: turn the phone yourself, and add the page to the home screen to hide the browser's bars. It also works upright.
+- Phones start with Low graphics. Choose more in the settings if it runs smoothly.
+
+The code is in `src/input/Touch.ts`, and the phone layout is at the end of `src/ui/styles.css`.
+
 ## Graphics
 
 Choose Low, Medium, High or Ultra in the settings or in the pause menu. It works right away, also during a race, and is saved in the browser. High is the normal look. The values are in `src/config/graphics.ts`.
