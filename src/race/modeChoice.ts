@@ -1,13 +1,17 @@
 import { ARENA_ID } from '../config/arena';
 import { loadTrackChoice } from './trackChoice';
 
-export type Mode = 'trial' | 'drift' | 'race' | 'soccer';
+export type Mode = 'free' | 'trial' | 'drift' | 'race' | 'soccer';
 export const MODES: readonly { id: Mode; name: string }[] = [
+  { id: 'free', name: 'Free ride' },
   { id: 'trial', name: 'Time trial' },
   { id: 'drift', name: 'Drift' },
   { id: 'race', name: 'Race' },
   { id: 'soccer', name: 'Car Soccer' },
 ];
+
+/** These are played alone, so a room cannot be set to them. */
+export const isSoloMode = (mode: Mode): boolean => mode === 'free' || mode === 'trial';
 
 /** What a room is set to. */
 export const modeOf = (room: { trackId: string; drift: boolean }): Mode => (room.trackId === ARENA_ID ? 'soccer' : room.drift ? 'drift' : 'race');

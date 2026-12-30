@@ -5,9 +5,10 @@ import { paintOf } from '../config/garage';
 import type { GraphicsPreset } from '../config/graphics';
 import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS, toCss } from '../config/players';
 import { findTrack, TRACKS } from '../config/track';
+import { VILLAGE_NAME } from '../config/village';
 import type { PlayerInfo, RoomInfo } from '../net/protocol';
 import { leaders } from '../race/cup';
-import { modeOf, MODES, type Mode } from '../race/modeChoice';
+import { isSoloMode, modeOf, MODES, type Mode } from '../race/modeChoice';
 import { ordinal, rank, rankByScore } from '../race/standings';
 import { Chat } from './Chat';
 import { formatPoints, formatTime } from './format';
@@ -76,6 +77,11 @@ const template = `
         <li><kbd>Space</kbd> handbrake</li><li><kbd>Shift</kbd> nitro (drift to refill)</li>
         <li><kbd>Q</kbd><kbd>E</kbd> use items</li><li><kbd>R</kbd> restart</li><li><kbd>Esc</kbd> pause</li><li><kbd>M</kbd> sound</li>
       </ul>
+      <ul class="keys" data-id="freeKeys">
+        <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</li>
+        <li><kbd>Space</kbd> handbrake</li><li><kbd>Shift</kbd> nitro (drift to refill)</li>
+        <li><kbd>C</kbd> big map</li><li><kbd>R</kbd> back to the road</li><li><kbd>Esc</kbd> pause</li><li><kbd>M</kbd> sound</li>
+      </ul>
       <ul class="keys" data-id="soccerKeys">
         <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive</li>
         <li><kbd>Space</kbd> jump, again in the air to jump higher or flip</li><li><kbd>Shift</kbd> nitro, also to fly</li>
@@ -85,6 +91,7 @@ const template = `
     <main class="hub-main">
       <h1 data-id="title"></h1>
       <p class="status" data-id="status" role="status"></p>
+      <p class="credit" data-id="credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
       <p class="cup" data-id="cupInfo"></p>
       <ol class="results sheet" data-id="results" aria-label="Results"></ol>
       <div class="setup" data-id="setup">
@@ -230,17 +237,20 @@ export class Hub {
     const busy = room?.phase === 'racing';
     const canChange = isHost && !busy && !joining;
     const soccer = mode === 'soccer';
+    const free = mode === 'free';
 
-    this.root.dataset.theme = soccer ? 'arena' : (findTrack(trackId) ?? TRACKS[0]).theme;
+    this.root.dataset.theme = soccer ? 'arena' : free ? 'village' : (findTrack(trackId) ?? TRACKS[0]).theme;
     for (const button of this.modes) {
       const id = button.dataset.modeId as Mode;
       button.setAttribute('aria-pressed', String(id === mode));
-      button.disabled = !canChange || (party !== null && id === 'trial');
-      button.title = party && id === 'trial' ? 'You drive the time trial alone. Leave the room first.' : '';
+      button.disabled = !canChange || (party !== null && isSoloMode(id));
+      button.title = party && isSoloMode(id) ? 'You drive this alone. Leave the room first.' : '';
     }
-    el.raceKeys.hidden = soccer;
+    el.raceKeys.hidden = soccer || free;
+    el.freeKeys.hidden = !free;
+    el.credit.hidden = !free;
     el.soccerKeys.hidden = !soccer;
-    el.maps.hidden = soccer;
+    el.maps.hidden = soccer || free;
     this.picker.select(trackId, canChange);
 
     const setup: RaceSetup = room ? { bots: room.bots.count, level: room.bots.level, cup: room.cup.rounds, items: room.items } : state.setup;
@@ -282,9 +292,10 @@ export class Hub {
     this.el.cupInfo.hidden = true;
     this.el.results.hidden = driftResults === null;
     if (driftResults) return this.showDriftResults(driftResults, track.name, bestDrift);
-    this.el.title.textContent = mode === 'soccer' ? ARENA_NAME : track.name;
+    this.el.title.textContent = mode === 'soccer' ? ARENA_NAME : mode === 'free' ? VILLAGE_NAME : track.name;
     this.el.status.textContent =
       mode === 'soccer' ? 'Drive the ball into the orange goal. Alone, you play one bot for 3 minutes.'
+      : mode === 'free' ? 'Drive wherever you like in the real streets of the village. No laps and no clock.'
       : mode === 'race' ? `${RACE_LAPS} laps against bots. Invite friends to race them too.`
       : mode === 'drift' ? `${setup.bots > 0 ? `${RACE_LAPS} laps against bots, and the most points win. ` : ''}Tap the handbrake in a corner, then hold the slide with the throttle. ${bestDrift === null ? 'Hitting a rail loses the drift.' : `Your best lap is ${formatPoints(bestDrift)} points.`}`
       : best === undefined ? 'Set your first lap time. Slow down in the blue pit box to repair damage.' : `Your best lap is ${formatTime(best)}. Beat it.`;
