@@ -2,7 +2,8 @@ import {
   BackSide, BoxGeometry, CanvasTexture, Color, DoubleSide, Group, Mesh, MeshStandardMaterial, PlaneGeometry, ShapeUtils, SRGBColorSpace, Vector2,
   type BufferGeometry, type Texture,
 } from 'three';
-import type { MeshBuilder } from '../core/geometry';
+import { MeshBuilder } from '../core/geometry';
+import { bricks, onWalls, waves } from './surfaces';
 import type { Block } from './VillageMap';
 
 /** Building blocks for everything that is drawn in the village. */
@@ -33,11 +34,11 @@ export class Turned {
   }
 
   /** A pitched roof with its ridge along local X, and the walls below its ends. */
-  roof(w: number, d: number, y: number, rise: number, over: number, color: Color, wall: Color): void {
+  roof(w: number, d: number, y: number, rise: number, over: number, color: Color, wall: Color, cover = this.mesh): void {
     const [hw, hd] = [w / 2 + over, d / 2 + over];
     const low = y - (rise * over) / (d / 2);
     for (const s of [-1, 1]) {
-      this.mesh.quad(this.at(-s * hw, low, s * hd), this.at(s * hw, low, s * hd), this.at(s * hw, y + rise, 0), this.at(-s * hw, y + rise, 0), color);
+      cover.quad(this.at(-s * hw, low, s * hd), this.at(s * hw, low, s * hd), this.at(s * hw, y + rise, 0), this.at(-s * hw, y + rise, 0), color);
       this.mesh.triangle(this.at((s * w) / 2, y, (s * d) / 2), this.at((s * w) / 2, y, (-s * d) / 2), this.at((s * w) / 2, y + rise - 0.05, 0), wall);
     }
   }
@@ -50,7 +51,7 @@ export class Turned {
   }
 }
 
-export const solid = () => new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, side: DoubleSide, shadowSide: BackSide });
+export const solid = (map: Texture | null = null) => new MeshStandardMaterial({ map, vertexColors: true, flatShading: true, roughness: 0.92, side: DoubleSide, shadowSide: BackSide });
 
 /**
  * Surfaces on the ground lie almost on top of each other. They are drawn in a fixed order and only
@@ -67,6 +68,25 @@ export function onGround(geometry: BufferGeometry, layer: number, options: { rou
   mesh.frustumCulled = false;
   return mesh;
 }
+
+/** Buildings in one part of the village: plain parts, brick walls and wavy roofs. */
+export class BuildingParts {
+  readonly plain = new MeshBuilder();
+  readonly masonry = new MeshBuilder();
+  readonly roofs = new MeshBuilder();
+
+  meshes(): Mesh[] {
+    const looks = (materials ??= { plain: solid(), masonry: solid(bricks()), roofs: solid(waves()) });
+    return (['plain', 'masonry', 'roofs'] as const).flatMap((part) => {
+      const geometry = this[part].build();
+      if (geometry.getAttribute('position').count === 0) return [];
+      const mesh = new Mesh(part === 'plain' ? geometry : onWalls(geometry, 1.6), looks[part]);
+      mesh.castShadow = mesh.receiveShadow = true;
+      return [mesh];
+    });
+  }
+}
+let materials: Record<'plain' | 'masonry' | 'roofs', MeshStandardMaterial> | null = null;
 
 /** All normals point up, whichever way round the triangles are. */
 export function level(mesh: MeshBuilder): BufferGeometry {

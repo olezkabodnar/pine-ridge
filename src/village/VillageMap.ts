@@ -358,8 +358,6 @@ export class VillageMap {
   /** Houses with fences along the streets, where the map has none. */
   private addPlots(): void {
     const { width: room, setback, fenceGap, gate } = villageConfig.plot;
-    const random = createRandom(1968);
-    let seed = 0;
     for (const road of this.roads) {
       const { points: p, half: roadHalf } = road;
       if (road.kind === 'track' || (road.kind === 'main' && !road.name)) continue;
@@ -375,6 +373,10 @@ export class VillageMap {
             const d = next - walked;
             /** `out` metres from the road's middle. */
             const at = (along: number, out: number): [number, number] => [ax + tx * (d + along) - tz * out * side, az + tz * (d + along) + tx * out * side];
+            // Each plot has its own chances, so that a change in one street leaves the others as they were
+            const [px, pz] = at(side, 0);
+            const own = Math.imul(Math.round(px), 73856093) ^ Math.imul(Math.round(pz), 19349663);
+            const random = createRandom(own);
             const small = this.landAt(...at(0, roadHalf + 14)) === 'o';
             const wide = small ? 17 : room;
             const w = small ? 5 + random() * 1.5 : 8 + random() * 4;
@@ -398,7 +400,7 @@ export class VillageMap {
             }
             // Local +Z looks at the road
             const angle = Math.atan2(tz * side, -tx * side);
-            const house = { x, z, angle, width: w, depth: deep, height: small ? 2.5 : 2.9 + random() * 0.6, seed: seed++ };
+            const house = { x, z, angle, width: w, depth: deep, height: small ? 2.5 : 2.9 + random() * 0.6, seed: (own >>> 0) % 5000 };
             this.houses.push(house);
             this.addSolid({ outline: rectangle(x, z, angle, w, deep) });
             const edge = wide / 2 - 0.4;

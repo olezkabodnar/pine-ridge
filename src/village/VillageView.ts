@@ -8,7 +8,7 @@ import { createRandom } from '../core/math';
 import { box, clouds, flat } from '../tracks/sceneryKit';
 import type { Theme } from '../tracks/themes';
 import { growing, leafMaterial, leaves, wood } from './foliage';
-import { addBlock, board, level, onGround, solid, Turned } from './shapes';
+import { addBlock, board, BuildingParts, level, onGround, solid, Turned } from './shapes';
 import { asphalt, grass, onWorld } from './surfaces';
 import { CROSSING, onStreet } from './centre';
 import { createCentre } from './CentreView';
@@ -36,6 +36,8 @@ const FAR_TREES = 820;
 
 const WALLS = [0xe9e2d0, 0xf2efe6, 0xd9c49a, 0xd8d2c4, 0xc9a27e, 0xb5654a, 0xa9c0b4, 0xe3cf8f, 0x9fb4c4];
 const ROOFS = [0x8b8d90, 0x7a4a3c, 0x9c4434, 0x5d6a58, 0x6d5648, 0x4c5a68, 0xa35a3e];
+/** Walls of these colours are brick. */
+const BRICK = new Set([0xf2efe6, 0xc9a27e, 0xb5654a]);
 const FENCES = [0x5f7f58, 0x8a6a48, 0x4d7a8c, 0x9a9c98, 0x7b3f35, 0x6a7a4a, 0xb0a890];
 
 /** Everything that is drawn for the village. Trees are only there around the camera, because the forest is far too big. */
@@ -170,14 +172,15 @@ function createWater(map: VillageMap): Group {
 }
 
 function createBuildings(map: VillageMap): Mesh[] {
-  const chunks = new Map<string, MeshBuilder>();
-  const chunk = (x: number, z: number) => {
+  const chunks = new Map<string, BuildingParts>();
+  const parts = (x: number, z: number) => {
     const key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
     let mesh = chunks.get(key);
-    if (!mesh) chunks.set(key, (mesh = new MeshBuilder()));
+    if (!mesh) chunks.set(key, (mesh = new BuildingParts()));
     return mesh;
   };
-  for (const house of map.houses) addHouse(chunk(house.x, house.z), house);
+  const chunk = (x: number, z: number) => parts(x, z).plain;
+  for (const house of map.houses) addHouse(parts(house.x, house.z), house);
   for (const block of map.blocks) if (!block.style) addBlock(chunk(block.outline[0], block.outline[1]), block);
   for (const { ax, az, bx, bz, seed } of map.fences) {
     const length = Math.hypot(bx - ax, bz - az);
@@ -194,24 +197,24 @@ function createBuildings(map: VillageMap): Mesh[] {
       at.box(0.14, height + 0.1, 0.14, 0, 0, (-0.5 + i / panels) * length, dark);
     }
   }
-  return [...chunks.values()].map((builder) => {
-    const mesh = new Mesh(builder.build(), solid());
-    mesh.castShadow = mesh.receiveShadow = true;
-    return mesh;
-  });
+  return [...chunks.values()].flatMap((c) => c.meshes());
 }
 
-function addHouse(mesh: MeshBuilder, { x, z, angle, width: w, depth: d, height: h, seed }: House): void {
+function addHouse({ plain: mesh, masonry, roofs }: BuildingParts, { x, z, angle, width: w, depth: d, height: h, seed }: House): void {
   const random = createRandom(seed * 31 + 5);
   const at = new Turned(mesh, x, z, angle);
-  const pick = (list: number[]) => new Color(list[Math.floor(random() * list.length)]).multiplyScalar(0.94 + random() * 0.1);
-  const [wall, roof] = [pick(WALLS), pick(ROOFS)];
+  const pick = (list: number[]): [number, Color] => {
+    const hex = list[Math.floor(random() * list.length)];
+    return [hex, new Color(hex).multiplyScalar(0.94 + random() * 0.1)];
+  };
+  const [[wallHex, wall], [, roof]] = [pick(WALLS), pick(ROOFS)];
+  const walls = BRICK.has(wallHex) ? new Turned(masonry, x, z, angle) : at;
   const trim = new Color(random() < 0.7 ? 0xf4f1e8 : 0x5c7fa0);
   const glass = new Color(0x3b4e5c);
   at.box(w + 0.16, 0.45, d + 0.16, 0, 0, 0, new Color(0x8f8a80));
-  at.box(w, h, d, 0, 0, 0, wall);
+  walls.box(w, h, d, 0, 0, 0, wall);
   const rise = d * (0.3 + random() * 0.12);
-  at.roof(w, d, h, rise, 0.45, roof, wall.clone().multiplyScalar(0.92));
+  walls.roof(w, d, h, rise, 0.45, roof, wall.clone().multiplyScalar(0.92), roofs);
   at.box(0.55, 1.5, 0.55, w * (random() < 0.5 ? 0.24 : -0.24), h + rise * 0.55, -d * 0.1, new Color(0x8c5240));
 
   const window = (side: number, out: number, along: number) => {

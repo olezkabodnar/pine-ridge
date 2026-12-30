@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ROAD_HALF_WIDTH } from '../src/config/village';
 import { noControls } from '../src/physics/carPhysics';
 import { CENTRE_TREES, CROSSING, onStreet, RESERVED, STREET_LENGTH, STYLED, TREE_RADIUS } from '../src/village/centre';
+import { FRANKA_BUILDINGS, FRANKA_FENCES, FRANKA_TREES, onFranka } from '../src/village/franka';
 import { STEP, VillageDrive } from '../src/village/VillageDrive';
 import { isInside, VillageMap } from '../src/village/VillageMap';
 
@@ -49,6 +50,37 @@ describe('village map', () => {
     };
     // Nezlamnosti Street leaves the village to the east, and east is -X
     expect(middle('вулиця Незламності')).toBeLessThan(middle('Козацька вулиця'));
+  });
+});
+
+describe('Ivana Franka Street', () => {
+  it('has nothing on the road', () => {
+    for (const t of FRANKA_TREES) {
+      const spot = map.roadAt(t.x, t.z);
+      if (spot) expect(spot.distance).toBeGreaterThan(spot.road.half + 1);
+    }
+    for (const { points: p } of FRANKA_FENCES) {
+      for (let i = 2; i < p.length; i += 2) {
+        for (let u = 0; u <= 1; u += 0.05) {
+          const spot = map.roadAt(p[i - 2] + (p[i] - p[i - 2]) * u, p[i - 1] + (p[i + 1] - p[i - 1]) * u);
+          if (spot) expect(spot.distance).toBeGreaterThan(spot.road.half + 0.5);
+        }
+      }
+    }
+  });
+
+  it('keeps made-up houses off the ones from photos', () => {
+    const near = map.houses.filter((h) => FRANKA_BUILDINGS.some((b) => Math.hypot(h.x - b.x, h.z - b.z) < (h.depth + b.depth) / 2 + 1));
+    expect(near).toEqual([]);
+  });
+
+  it('stops a car at the blue fence', () => {
+    const drive = new VillageDrive(map);
+    const [x, z] = onFranka(15, 6.5);
+    Object.assign(drive.car, { x, z, heading: Math.atan2(0.889, -0.457), vx: 0, vz: 0 });
+    for (let i = 0; i < 3 / STEP; i++) drive.step(go);
+    const out = (drive.car.x - 845.9) * 0.889 - (drive.car.z - 1703.3) * 0.457;
+    expect(out).toBeLessThan(10);
   });
 });
 

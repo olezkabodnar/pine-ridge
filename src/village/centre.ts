@@ -1,23 +1,24 @@
 import { createRandom } from '../core/math';
+import { FRANKA_BUILDINGS, FRANKA_FENCES, FRANKA_PAVING, FRANKA_RESERVED, FRANKA_TREES } from './franka';
 
 /**
  * The middle of Babyntsi, from the school to the village hall, and the factory behind the pond.
  * Placed by hand from photos, on top of what OpenStreetMap has. North is +Z and east is -X.
  */
 
-export type BuildingStyle = 'school' | 'townhall' | 'shop' | 'garages' | 'red-roof' | 'factory' | 'boiler-house';
-export type Surface = 'tiles' | 'border' | 'concrete' | 'turf' | 'lawn' | 'sand';
-export type FenceStyle = 'sheet' | 'pickets' | 'iron' | 'net' | 'concrete';
-export type TreeKind = 'willow' | 'spruce' | 'maple' | 'bush' | 'vine';
+export type BuildingStyle = 'school' | 'townhall' | 'shop' | 'garages' | 'red-roof' | 'factory' | 'boiler-house' | 'metal-shed' | 'white-brick' | 'orange-brick' | 'yellow-brick';
+export type Surface = 'tiles' | 'border' | 'concrete' | 'turf' | 'lawn' | 'sand' | 'soil' | 'patch';
+export type FenceStyle = 'sheet' | 'pickets' | 'iron' | 'net' | 'concrete' | 'brick' | 'boards';
+export type TreeKind = 'willow' | 'spruce' | 'maple' | 'bush' | 'vine' | 'poplar' | 'oak' | 'apple' | 'spirea' | 'flowers';
 
 export interface Paving { outline: number[]; surface: Surface }
-export interface CentreFence { points: number[]; style: FenceStyle; color: number; height: number }
+export interface CentreFence { points: number[]; style: FenceStyle; color: number; height: number; /** Of the other side, and of brick posts. */ back?: number; posts?: number }
 export interface CentreTree { x: number; z: number; kind: TreeKind; scale: number; turn: number }
 export interface CentreBuilding { x: number; z: number; angle: number; width: number; depth: number; height: number; style: BuildingStyle }
 
 export const HARD_SURFACES: ReadonlySet<Surface> = new Set<Surface>(['tiles', 'border', 'concrete']);
 /** Bushes and vines give way. */
-export const TREE_RADIUS: Record<TreeKind, number> = { willow: 0.5, spruce: 0.3, maple: 0.3, bush: 0, vine: 0 };
+export const TREE_RADIUS: Record<TreeKind, number> = { willow: 0.5, spruce: 0.3, maple: 0.3, bush: 0, vine: 0, poplar: 0.45, oak: 0.5, apple: 0.2, spirea: 0, flowers: 0 };
 /** On these main roads the poles stand on the other side. */
 export const POLES_ACROSS: ReadonlySet<string> = new Set(['вулиця Незламності']);
 
@@ -63,6 +64,7 @@ export const RESERVED: number[][] = [
   rect(424, 449, -286, -208),
   rect(300, 418, -1095, -1002),
   rect(396, 506, -1004, -824),
+  ...FRANKA_RESERVED,
 ];
 
 export const PAVING: Paving[] = [
@@ -89,6 +91,7 @@ export const PAVING: Paving[] = [
   { surface: 'concrete', outline: rect(326, 410, -1084, -1019) },
   // The sandy bank across the water
   { surface: 'sand', outline: [400.4, -852, 437.5, -831.5, 470.1, -825.6, 478, -842, 473, -836, 437, -835.5, 400.4, -856.2] },
+  ...FRANKA_PAVING,
 ];
 
 const GREEN = 0x1f6b4a;
@@ -112,6 +115,7 @@ export const CENTRE_FENCES: CentreFence[] = [
   { style: 'net', color: 0x1d5a3c, height: 3, points: line([70, 96.6], [59.2, 96.6], [59.2, 119.4], [100.8, 119.4], [100.8, 96.6], [78, 96.6]) },
   { style: 'concrete', color: 0xa9a79f, height: 2.2, points: [326, -1019, 392, -1019] },
   { style: 'concrete', color: 0xa9a79f, height: 2.2, points: [326, -1019, 326, -1084] },
+  ...FRANKA_FENCES,
 ];
 
 export const CENTRE_BUILDINGS: CentreBuilding[] = [
@@ -120,6 +124,7 @@ export const CENTRE_BUILDINGS: CentreBuilding[] = [
   // Its end wall looks at the pond
   { style: 'factory', x: 362, z: -1054, angle: Math.PI / 2, width: 50, depth: 27, height: 6.6 },
   { style: 'boiler-house', x: 396, z: -1040, angle: 0, width: 13, depth: 11, height: 4.4 },
+  ...FRANKA_BUILDINGS,
 ];
 
 function plant(): CentreTree[] {
@@ -154,4 +159,4 @@ function plant(): CentreTree[] {
   for (const [x, z] of [[400, -985], [399, -998], [500, -950], [494, -962]]) put('bush', [x, z], 1);
   return list;
 }
-export const CENTRE_TREES: CentreTree[] = plant();
+export const CENTRE_TREES: CentreTree[] = [...plant(), ...FRANKA_TREES];

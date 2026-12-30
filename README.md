@@ -45,7 +45,7 @@ What the map does not have is made up: most houses, and all fences, poles and si
 - A car that ends up in a pond comes back on the nearest road. **R** does the same at any time.
 - **C** shows the whole village on the map.
 
-The middle of the village, from the school to the village hall, the yellow shop on the corner of Zavodska Street, and the factory behind the pond are placed by hand from photos, in `src/village/centre.ts`. The fronts of the school and the village hall, and the exact place of the factory, are still guesses.
+The middle of the village, from the school to the village hall, the yellow shop on the corner of Zavodska Street, and the factory behind the pond are placed by hand from photos, in `src/village/centre.ts`. The fronts of the school and the village hall, and the exact place of the factory, are still guesses. Ivana Franka Street, with the bend at the bus stop, is in `src/village/franka.ts`.
 
 The code is in `src/village/`, and the values are in `src/config/village.ts`. `scripts/pack-village.mjs` makes `src/village/babyntsi.json` from OpenStreetMap data; the query is at the top of the script.
 

@@ -94,6 +94,36 @@ export const concrete = (): Texture => pattern(256, (ctx, random, size) => {
   speckle(ctx, random, size, 6000, 196, 252);
 });
 
+/** Slate or steel sheets: waves that run down the roof, 1.6 m wide. */
+export const waves = (): Texture => pattern(256, (ctx, random, size) => {
+  for (let x = 0; x < size; x++) {
+    ctx.fillStyle = grey(212 + Math.sin((x / size) * Math.PI * 2 * 9) * 38);
+    ctx.fillRect(x, 0, 1, size);
+  }
+  // Where one row of sheets lies over the next, and some moss
+  ctx.fillStyle = 'rgba(70,70,70,0.45)';
+  ctx.fillRect(0, 0, size, 3);
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = `rgba(150,150,120,${random() * 0.25})`;
+    ctx.fillRect(random() * size, random() * size, 3 + random() * 9, 2 + random() * 6);
+  }
+});
+
+/** Lays a pattern on walls and roofs, level with the ground. */
+export function onWalls(geometry: BufferGeometry, metres: number): BufferGeometry {
+  const [position, normal] = [geometry.getAttribute('position'), geometry.getAttribute('normal')];
+  const uv = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) {
+    const [nx, nz] = [normal.getX(i), normal.getZ(i)];
+    const flat = Math.hypot(nx, nz) || 1;
+    uv[i * 2] = (position.getX(i) * nz - position.getZ(i) * nx) / flat / metres;
+    // Along the slope, not only upwards
+    uv[i * 2 + 1] = position.getY(i) / Math.max(0.35, flat) / metres;
+  }
+  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+  return geometry;
+}
+
 /** Lays a pattern over flat ground, `metres` wide, turned with `angle`. */
 export function onWorld(geometry: BufferGeometry, metres: number, angle = 0): BufferGeometry {
   const position = geometry.getAttribute('position');

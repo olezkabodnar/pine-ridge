@@ -7,7 +7,7 @@ import {
   CENTRE_FENCES, CENTRE_TREES, CROSSING, DAM, onStreet, PAVING, PITCH, STREET_ANGLE, STREET_LENGTH, type CentreFence, type Surface, type TreeKind,
 } from './centre';
 import { growing, leafMaterial, leaves, wood, type Clump } from './foliage';
-import { addBlock, board, level, onGround, solid, Turned } from './shapes';
+import { addBlock, board, BuildingParts, level, onGround, solid, Turned } from './shapes';
 import { bricks, concrete, grass, onWorld } from './surfaces';
 import type { Block, VillageMap } from './VillageMap';
 
@@ -18,14 +18,12 @@ const [GLASS, WHITE, DARK] = [paintOf(0x3b4e5c), paintOf(0xf1eee6), paintOf(0x3a
 export function createCentre(map: VillageMap): Group {
   const group = new Group();
   group.add(...createPaving(), createMarkings(), createKerbs(), createDam(), ...createFences(), ...createTrees(), createSports());
-  const mesh = new MeshBuilder();
+  const parts = new BuildingParts();
   for (const block of map.blocks) {
     if (!block.style) continue;
-    for (const extra of BUILDINGS[block.style](mesh, block)) group.add(extra);
+    for (const extra of BUILDINGS[block.style](parts.plain, block, parts)) group.add(extra);
   }
-  const buildings = new Mesh(mesh.build(), solid());
-  buildings.castShadow = buildings.receiveShadow = true;
-  group.add(buildings);
+  group.add(...parts.meshes());
   return group;
 }
 
@@ -35,6 +33,8 @@ function createPaving(): Mesh[] {
     lawn: { color: 0x7d9c48, layer: 1, map: grass(), metres: 7 },
     sand: { color: 0xcdbf98, layer: 2, map: plain, metres: 4 },
     turf: { color: 0x4c8a4a, layer: 2, map: plain, metres: 3 },
+    soil: { color: 0x6f5a43, layer: 3, map: plain, metres: 3 },
+    patch: { color: 0x57534e, layer: 5.5, map: plain, metres: 2 },
     concrete: { color: 0xa9a69c, layer: 2, map: plain, metres: 5 },
     tiles: { color: 0xd9c285, layer: 7, map: tile, metres: 1.6 },
     border: { color: 0x9b6a66, layer: 8, map: tile, metres: 1.6 },
@@ -132,7 +132,7 @@ function createFences(): Object3D[] {
   return [built, new LineSegments(geometry, new LineBasicMaterial({ color: 0x2b6b4b, transparent: true, opacity: 0.55 }))];
 }
 
-function addFence(mesh: MeshBuilder, net: number[], { style, color: hex, height }: CentreFence, ax: number, az: number, bx: number, bz: number): void {
+function addFence(mesh: MeshBuilder, net: number[], { style, color: hex, height, back, posts: brick }: CentreFence, ax: number, az: number, bx: number, bz: number): void {
   const length = Math.hypot(bx - ax, bz - az);
   const at = new Turned(mesh, (ax + bx) / 2, (az + bz) / 2, Math.atan2(bx - ax, bz - az));
   const color = paintOf(hex);
@@ -150,7 +150,21 @@ function addFence(mesh: MeshBuilder, net: number[], { style, color: hex, height 
     // Ribbed steel
     each(0.26, (z, piece, i) => at.box(i % 2 ? 0.03 : 0.08, height - 0.1, piece, 0, 0.1, z, i % 2 ? color.clone().multiplyScalar(0.86) : color));
     at.box(0.1, 0.05, length, 0, height, 0, dark);
-    posts(2.6, 0.1, height, dark);
+    if (back) at.box(0.02, height - 0.1, length, 0.05, 0.1, 0, paintOf(back));
+    if (brick) {
+      posts(9, 0.42, height + 0.15, paintOf(brick));
+      at.box(0.22, 0.28, length, 0, 0, 0, paintOf(0xa9a59a));
+    } else posts(2.6, 0.1, height, dark);
+  } else if (style === 'brick') {
+    at.box(0.26, height - 0.2, length, 0, 0, 0, color);
+    at.box(0.36, 0.08, length, 0, height - 0.2, 0, paintOf(0x9a9488));
+    posts(3.6, 0.46, height + 0.1, paintOf(0xc8743c));
+    posts(3.6, 0.56, 0.1, dark);
+  } else if (style === 'boards') {
+    // Old boards of different heights, without paint
+    each(0.17, (z, piece, i) => at.box(0.03, height - 0.15 + Math.sin(i * 5.3) * 0.07, piece - 0.02, 0.03, 0.05, z, color.clone().multiplyScalar(0.86 + ((i * 37) % 11) * 0.025)));
+    for (const y of [0.4, height - 0.4]) at.box(0.06, 0.09, length, -0.03, y, 0, dark);
+    posts(2.8, 0.13, height, dark);
   } else if (style === 'pickets') {
     each(0.19, (z, _, i) => at.box(0.04, height - 0.12 - (i % 2) * 0.05, 0.12, 0.03, 0.12, z, i % 5 ? color : color.clone().multiplyScalar(0.88)));
     for (const y of [0.4, height - 0.35]) at.box(0.05, 0.08, length, -0.03, y, 0, dark);
@@ -214,7 +228,25 @@ function createSports(): Mesh {
   return built;
 }
 
-const BUILDINGS: Record<NonNullable<Block['style']>, (mesh: MeshBuilder, block: Block) => Object3D[]> = {
+/** A house of bricks with a slate roof, and windows in white frames. */
+const brickHouse = (wall: number, roof: number, { steep = 0.42, frames = 0xf1eee6 } = {}) => (mesh: MeshBuilder, { outline: o, height }: Block, { masonry, roofs }: BuildingParts): Object3D[] => {
+  const [w, d] = [Math.hypot(o[2] - o[0], o[3] - o[1]), Math.hypot(o[4] - o[2], o[5] - o[3])];
+  // The first corner is at the back on the left, the last one at the front
+  const angle = Math.atan2(o[6] - o[0], o[7] - o[1]);
+  const [at, walls] = [turnedTo(mesh, o, angle), turnedTo(masonry, o, angle)];
+  at.box(w + 0.2, 0.55, d + 0.2, 0, 0, 0, paintOf(0x86817a));
+  walls.box(w, height, d, 0, 0, 0, paintOf(wall));
+  walls.roof(w, d, height, d * steep, 0.55, paintOf(roof), paintOf(wall), roofs);
+  at.box(0.6, 1.5, 0.6, w * 0.2, height + d * steep * 0.6, -d * 0.12, paintOf(0x8c5240));
+  for (const side of [0, 1]) for (const x of [-w * 0.3, 0, w * 0.3]) windowAt(at, side, d / 2, x, 1, 1.4, 1.5, paintOf(frames));
+  for (const side of [2, 3]) {
+    for (const z of [-d * 0.24, d * 0.24]) windowAt(at, side, w / 2, z, 1, 1.3, 1.5, paintOf(frames));
+    windowAt(at, side, w / 2, 0, height + 0.7, 1, 1, paintOf(frames));
+  }
+  return [];
+};
+
+const BUILDINGS: Record<NonNullable<Block['style']>, (mesh: MeshBuilder, block: Block, parts: BuildingParts) => Object3D[]> = {
   // Made up until there are photos of its front: a school of the 1970s
   school: (mesh, block) => {
     addBlock(mesh, { ...block, height: 7 }, { wall: 0xe8dfc8, plinth: 0x8b5a4c, edge: 0x9a6a58 });
@@ -284,6 +316,33 @@ const BUILDINGS: Record<NonNullable<Block['style']>, (mesh: MeshBuilder, block: 
     at.pane(0, d / 2 + 0.12, 16, 0, 4.4, 4.6, paintOf(0x5c6b66));
     return [];
   },
+  'white-brick': brickHouse(0xebe6da, 0x6f6d68, { steep: 0.46 }),
+  'orange-brick': brickHouse(0xc98348, 0x8d7763),
+  'yellow-brick': brickHouse(0xc79a62, 0x8f9896, { frames: 0x7fb3b0 }),
+  // Steep steel sheets below, slate on top, and a white wall with small dark windows
+  'metal-shed': (mesh, { outline: o, height: h }, { masonry, roofs }) => {
+    const angle = Math.atan2(o[6] - o[0], o[7] - o[1]);
+    const [at, walls, cover] = [mesh, masonry, roofs].map((m) => turnedTo(m, o, angle));
+    const [w, d, knee, top] = [8.8, 5.6, h + 1.75, h + 2.65];
+    const [white, steel, slate] = [paintOf(0xe9e4d6), paintOf(0xa7afb0), paintOf(0x7f8272)];
+    at.box(w, h, d, 0, 0, 0, white);
+    for (const s of [-1, 1]) {
+      const edge = (y: number, z: number, x: number) => cover.at(x * (w / 2 + 0.3), y, s * z);
+      roofs.quad(edge(h - 0.1, d / 2 + 0.35, -1), edge(h - 0.1, d / 2 + 0.35, 1), edge(knee, d / 2 - 0.45, 1), edge(knee, d / 2 - 0.45, -1), steel);
+      roofs.quad(edge(knee - 0.03, d / 2 - 0.25, -1), edge(knee - 0.03, d / 2 - 0.25, 1), edge(top, 0, 1), edge(top, 0, -1), slate);
+      // The brick end walls
+      const end = (y: number, z: number) => walls.at((s * w) / 2, y, z);
+      masonry.quad(end(h, -d / 2), end(h, d / 2), end(knee, d / 2 - 0.5), end(knee, -d / 2 + 0.5), white);
+      masonry.triangle(end(knee, -d / 2 + 0.5), end(knee, d / 2 - 0.5), end(top - 0.05, 0), white);
+      windowAt(at, s > 0 ? 2 : 3, w / 2, 0, h + 0.5, 0.9, 1.1);
+    }
+    for (const x of [-2.6, 0.2]) {
+      at.pane(0, d / 2 + 0.04, x, 1.25, 1.3, 0.8, paintOf(0x4a3a34));
+      at.pane(0, d / 2 + 0.06, x, 1.33, 1.14, 0.64, GLASS);
+    }
+    at.pane(0, d / 2 + 0.04, 2.9, 0, 1.2, 2.05, paintOf(0x4a3a34));
+    return [];
+  },
   'boiler-house': (mesh, { outline, height }) => {
     const at = turnedTo(mesh, outline, 0);
     at.box(13, height, 11, 0, 0, 0, paintOf(0xc9b79a));
@@ -339,8 +398,8 @@ function turnedTo(mesh: MeshBuilder, o: number[], angle: number): Turned {
   return new Turned(mesh, (o[0] + o[4]) / 2, (o[1] + o[5]) / 2, angle);
 }
 
-function windowAt(at: Turned, side: number, out: number, along: number, y: number, w: number, h: number): void {
-  at.pane(side, out + 0.04, along, y, w, h, WHITE);
+function windowAt(at: Turned, side: number, out: number, along: number, y: number, w: number, h: number, frame = WHITE): void {
+  at.pane(side, out + 0.04, along, y, w, h, frame);
   for (const s of [-1, 1]) at.pane(side, out + 0.07, along + s * w * 0.235, y + 0.1, w * 0.4, h - 0.2, GLASS);
 }
 
@@ -391,6 +450,39 @@ function createTrees(): InstancedMesh[] {
         { x: 0, y: 1.1, z: 0, radius: 1.2, color: 0x5f8238 }, { x: 0.9, y: 0.8, z: 0.3, radius: 0.9, color: 0x6d9142 }, { x: -0.8, y: 0.9, z: -0.3, radius: 0.95, color: 0x567634 },
         { x: 0.1, y: 2, z: -0.2, radius: 0.8, color: 0x7a9c4c },
       ], 24, 0.95, 9),
+    ]),
+    // Tall and loose, with bare wood below
+    poplar: () => growing([
+      trunk(0.16, 0.42, 11, 0x75685a),
+      leaves([
+        { x: 0, y: 12.4, z: 0, radius: 1.9, color: 0x7f9a4e }, { x: 0.5, y: 10.3, z: 0.3, radius: 2.3, color: 0x6f8c45 }, { x: -1.6, y: 9, z: -0.4, radius: 1.8, color: 0x7b964b },
+        { x: 1.7, y: 8, z: -0.6, radius: 1.7, color: 0x66823f }, { x: -0.6, y: 6.6, z: 1.3, radius: 1.6, color: 0x6f8c45 }, { x: 0.4, y: 5.6, z: -1.2, radius: 1.3, color: 0x5f7b3b },
+      ], 34, 1.3, 12),
+    ]),
+    oak: () => growing([
+      trunk(0.25, 0.5, 8, 0x5b4e42),
+      leaves([
+        { x: 0, y: 8, z: 0, radius: 3.1, color: 0x6f8f3e }, { x: 0, y: 11, z: 0, radius: 2.4, color: 0x86a34c },
+        ...ring(6, (s, c, i) => ({ x: s * 2.9, y: 7 + (i % 2) * 1.6, z: c * 2.9, radius: 2.1, color: i % 2 ? 0x648338 : 0x7b9944 })),
+      ], 38, 1.4, 13),
+    ]),
+    // Whitewashed trunk
+    apple: () => growing([
+      trunk(0.15, 0.2, 1.5, 0xecebe4), wood(paint(new CylinderGeometry(0.07, 0.14, 2.6, 6).translate(0, 2.7, 0), 0x6b5a4a)),
+      leaves([
+        { x: 0, y: 3.4, z: 0, radius: 1.5, color: 0x6c9140 }, { x: 0.9, y: 2.7, z: 0.4, radius: 1.1, color: 0x7aa04a }, { x: -0.9, y: 2.9, z: -0.3, radius: 1.1, color: 0x5f8539 },
+        { x: 0.1, y: 4.7, z: 0, radius: 1, color: 0x82a650 },
+      ], 24, 1, 14),
+    ]),
+    spirea: () => growing([
+      leaves([{ x: 0, y: 1, z: 0, radius: 1.2, color: 0x5f8238 }, { x: 0.8, y: 0.8, z: 0, radius: 1, color: 0x6a8c40 }], 18, 0.9, 15),
+      leaves([
+        { x: 0, y: 1.5, z: 0, radius: 1.3, color: 0xf4f3ea }, { x: 0.9, y: 1.1, z: 0.3, radius: 1, color: 0xeceee0 }, { x: -0.8, y: 1.1, z: -0.3, radius: 1, color: 0xf4f3ea },
+      ], 24, 0.6, 16),
+    ]),
+    flowers: () => growing([
+      leaves([{ x: 0, y: 0.25, z: 0, radius: 0.5, color: 0x4f7a3a }], 16, 0.45, 17),
+      leaves([{ x: 0, y: 0.62, z: 0, radius: 0.55, tall: 0.4, color: 0xd98aa6 }], 20, 0.3, 18),
     ]),
     // Wild vines over the green fence, red as in the photo
     vine: () => growing([leaves([
