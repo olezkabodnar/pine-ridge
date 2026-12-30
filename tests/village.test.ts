@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ROAD_HALF_WIDTH } from '../src/config/village';
 import { noControls } from '../src/physics/carPhysics';
+import { CENTRE_TREES, CROSSING, onStreet, RESERVED, STREET_LENGTH, STYLED, TREE_RADIUS } from '../src/village/centre';
 import { STEP, VillageDrive } from '../src/village/VillageDrive';
-import { VillageMap } from '../src/village/VillageMap';
+import { isInside, VillageMap } from '../src/village/VillageMap';
 
 const map = new VillageMap();
 const go = { ...noControls(), throttle: 1 };
@@ -48,6 +49,43 @@ describe('village map', () => {
     };
     // Nezlamnosti Street leaves the village to the east, and east is -X
     expect(middle('вулиця Незламності')).toBeLessThan(middle('Козацька вулиця'));
+  });
+});
+
+describe('the middle of the village', () => {
+  it('draws every mapped building from the photos in its own way', () => {
+    for (const { x, z, style } of STYLED) expect(map.blocks.find((b) => isInside(b.outline, x, z))?.style).toBe(style);
+  });
+
+  it('has no made-up houses where photos show something else', () => {
+    // Mapped houses have seeds from 5000
+    const wrong = map.houses.filter((h) => h.seed < 5000 && RESERVED.some((o) => isInside(o, h.x, h.z)));
+    expect(wrong).toEqual([]);
+  });
+
+  it('follows the real street, with its trees beside the road', () => {
+    for (let a = 5; a < STREET_LENGTH; a += 5) {
+      const spot = map.roadAt(...onStreet(a, 0))!;
+      expect(spot.distance).toBeLessThan(1);
+    }
+    for (const { x, z, kind } of CENTRE_TREES.filter((t) => TREE_RADIUS[t.kind] > 0)) {
+      const spot = map.roadAt(x, z);
+      if (spot) expect(spot.distance, kind).toBeGreaterThan(spot.road.half + 1);
+      expect(map.inWater(x, z)).toBe(false);
+    }
+  });
+
+  it('lets a car drive over the crossing into the school yard, on firm ground', () => {
+    const drive = new VillageDrive(map);
+    const [x, z] = onStreet(CROSSING, 0);
+    const [tx, tz] = onStreet(CROSSING, 20);
+    Object.assign(drive.car, { x, z, heading: Math.atan2(tx - x, tz - z) });
+    let hardest = 0;
+    while (Math.hypot(drive.car.x - x, drive.car.z - z) < 18) {
+      hardest = Math.max(hardest, drive.step({ ...noControls(), throttle: 0.5 }));
+      expect(drive.offRoad).toBe(false);
+    }
+    expect(hardest).toBe(0);
   });
 });
 

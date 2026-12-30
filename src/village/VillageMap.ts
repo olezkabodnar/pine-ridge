@@ -1,6 +1,7 @@
 import { ENTRANCES, ROAD_HALF_WIDTH, VILLAGE_START, villageConfig, type RoadKind } from '../config/village';
 import { clamp, createRandom } from '../core/math';
 import data from './babyntsi.json';
+import { CENTRE_BUILDINGS, CENTRE_FENCES, CENTRE_TREES, DAM, HARD_SURFACES, PAVING, POLES_ACROSS, RESERVED, STYLED, TREE_RADIUS, type BuildingStyle } from './centre';
 
 export interface Road {
   kind: RoadKind;
@@ -28,7 +29,8 @@ export type Land = 'f' | 'r' | 'g' | 'o' | 'c' | 'i' | 'm' | '.';
 
 /** A house with a pitched roof. Its front, local +Z, looks at the street. */
 export interface House { x: number; z: number; angle: number; width: number; depth: number; height: number; seed: number }
-export interface Block { outline: number[]; height: number }
+/** With a `style` it is drawn from photos, in CentreView. */
+export interface Block { outline: number[]; height: number; style?: BuildingStyle }
 export interface Fence { ax: number; az: number; bx: number; bz: number; seed: number }
 export interface Pole { x: number; z: number; angle: number; next: Pole | null }
 export interface Tree { x: number; z: number; pine: boolean; scale: number; turn: number; shade: number }
@@ -46,6 +48,10 @@ const TREE_CHANCE: Record<Land, number> = { f: 0.93, r: 0.1, g: 0.004, o: 0.16, 
 const PINE_SHARE: Record<Land, number> = { f: 0.86, r: 0.12, g: 0, o: 0.1, c: 0.7, i: 0.3, m: 0, '.': 0.35 };
 
 const { half, cell: LAND_CELL } = data;
+const SIGNED = new Set(['school', 'townhall', 'post_office']);
+
+/** Places built from photos, where nothing is made up. */
+const isReserved = (x: number, z: number): boolean => RESERVED.some((o) => isInside(o, x, z));
 
 class Grid<T> {
   private readonly cells = new Map<number, T[]>();
@@ -158,6 +164,7 @@ export class VillageMap {
     this.addMappedBuildings();
     this.addLandmarks();
     this.addPlots();
+    this.addCentre();
     this.addPoles();
   }
 
@@ -200,6 +207,11 @@ export class VillageMap {
     // Towards the centre, which is south
     const s = tz > 0 ? -1 : 1;
     return { x: x - tz * s * 1.9, z: z + tx * s * 1.9, heading: Math.atan2(tx * s, tz * s) };
+  }
+
+  /** Pavements and yards that are as firm as a road. */
+  isPaved(x: number, z: number): boolean {
+    return PAVING.some((p) => HARD_SURFACES.has(p.surface) && isInside(p.outline, x, z));
   }
 
   inWater(x: number, z: number): boolean {
@@ -254,7 +266,7 @@ export class VillageMap {
         const z = cz * TREE_CELL + v + 1 + random() * (TREE_STEP - 2);
         const [chance, kind, scale, turn, shade] = [random(), random(), 0.75 + random() * 0.55, random() * Math.PI * 2, 0.8 + random() * 0.35];
         const land = this.landAt(x, z);
-        if (chance > TREE_CHANCE[land] || !this.isClear(x, z, 3, 2.2)) continue;
+        if (chance > TREE_CHANCE[land] || isReserved(x, z) || !this.isClear(x, z, 3, 2.2)) continue;
         list.push({ x, z, pine: kind < PINE_SHARE[land], scale, turn, shade });
       }
     }
@@ -281,7 +293,8 @@ export class VillageMap {
       this.addSolid({ outline });
       const area = areaOf(outline);
       if (area > 230 || outline.length > 12) {
-        this.blocks.push({ outline, height: area > 380 ? 6.8 : 3.8 });
+        const style = STYLED.find((s) => isInside(outline, s.x, s.z))?.style;
+        this.blocks.push({ outline, height: area > 380 ? 6.8 : 3.8, ...(style && { style }) });
         return;
       }
       // Seen along its longest wall
@@ -311,6 +324,8 @@ export class VillageMap {
     };
     for (const { kind, at, name } of data.places as { kind: string; at: number[]; name?: string }[]) {
       const [x, z] = at;
+      // These have their names on the building
+      if (SIGNED.has(kind) && isReserved(x, z)) continue;
       if (kind === 'water_tower' || kind === 'mast') {
         this.landmarks.push({ kind, x, z, angle: 0 });
         this.addSolid({ x, z, radius: kind === 'mast' ? 1.6 : 1.3 });
@@ -374,6 +389,13 @@ export class VillageMap {
             }));
             const inside = Math.abs(x) < half.x - 30 && Math.abs(z) < half.z - 30;
             if (!lived || !free || !inside || random() < 0.07) continue;
+            if ([-1, 0, 1].some((u) => [-1, 0, 1].some((v) => {
+              const [cx, cz] = at((u * w) / 2, front + (small ? 3 : setback) + deep / 2 + (v * deep) / 2);
+              return isReserved(cx, cz);
+            }))) {
+              next += wide - 6;
+              continue;
+            }
             // Local +Z looks at the road
             const angle = Math.atan2(tz * side, -tx * side);
             const house = { x, z, angle, width: w, depth: deep, height: small ? 2.5 : 2.9 + random() * 0.6, seed: seed++ };
@@ -399,10 +421,34 @@ export class VillageMap {
       const [x, z] = [ax + ((bx - ax) * i) / steps, az + ((bz - az) * i) / steps];
       for (const s of this.segmentGrid.at(x, z)) if (onSegment(s, x, z).distance < s.road.half + 1.6) return;
       if (this.waterGrid.at(x, z).some((o) => isInside(o, x, z))) return;
+      if (isReserved(x, z)) return;
       if (i > 0 && i < steps && this.solids.at(x, z).some((s) => ('radius' in s ? Math.hypot(s.x - x, s.z - z) < s.radius + 1 : isInside(s.outline, x, z)))) return;
     }
     this.fences.push({ ax, az, bx, bz, seed });
     this.addSolid({ outline: rectangle((ax + bx) / 2, (az + bz) / 2, Math.atan2(bx - ax, bz - az), 0.16, length) });
+  }
+
+  /** The middle of the village and the factory, placed by hand from photos. */
+  private addCentre(): void {
+    for (const { x, z, angle, width, depth, style, height } of CENTRE_BUILDINGS) {
+      const outline = rectangle(x, z, angle, width, depth);
+      this.blocks.push({ outline, height, style });
+      this.addSolid({ outline });
+    }
+    for (const { points: p } of CENTRE_FENCES) {
+      for (let i = 2; i < p.length; i += 2) {
+        const [ax, az, bx, bz] = [p[i - 2], p[i - 1], p[i], p[i + 1]];
+        this.addSolid({ outline: rectangle((ax + bx) / 2, (az + bz) / 2, Math.atan2(bx - ax, bz - az), 0.16, Math.hypot(bx - ax, bz - az)) });
+      }
+    }
+    for (let i = 1; i < DAM.length; i++) {
+      const [a, b] = [DAM[i - 1], DAM[i]];
+      this.addSolid({ outline: [a[0], a[1], b[0], b[1], b[4], b[5], a[4], a[5]] });
+    }
+    for (const { x, z, kind, scale } of CENTRE_TREES) {
+      const radius = TREE_RADIUS[kind];
+      if (radius) this.addSolid({ x, z, radius: radius * scale });
+    }
   }
 
   /** Power poles along the streets, joined by wires. */
@@ -419,14 +465,14 @@ export class VillageMap {
         const [tx, tz] = [(p[i] - p[i - 2]) / length, (p[i + 1] - p[i - 1]) / length];
         for (; next < walked + length; next += villageConfig.poleEvery) {
           const d = next - walked;
-          const off = road.half + 1.5;
+          const off = (road.half + 1.5) * (road.kind === 'main' && POLES_ACROSS.has(road.name ?? '') ? -1 : 1);
           const [x, z] = [p[i - 2] + tx * d - tz * off, p[i - 1] + tz * d + tx * off];
           const blocked = this.segmentGrid.at(x, z).some((s) => onSegment(s, x, z).distance < s.road.half + 1) || this.touch(x, z, 0.6) !== null || this.inWater(x, z);
           if (blocked) {
             last = null;
             continue;
           }
-          const pole: Pole = { x, z, angle: Math.atan2(tz, -tx), next: null };
+          const pole: Pole = { x, z, angle: Math.atan2(tz * Math.sign(off), -tx * Math.sign(off)), next: null };
           if (last) last.next = pole;
           last = pole;
           this.poles.push(pole);

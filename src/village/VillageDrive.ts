@@ -28,11 +28,11 @@ export class VillageDrive {
   step(controls: Controls): number {
     const { car, map } = this;
     if (this.sunkFor > 0) return this.sink();
-    const dirt = this.road !== null && !this.offRoad && !this.road.road.paved;
+    const dirt = this.road !== null && !this.offRoad && !this.road.road.paved && !map.isPaved(car.x, car.z);
     stepCar(car, controls, dirt ? dirtCar : carConfig, this.offRoad, STEP);
     const impact = Math.max(this.collide(), this.stayOnMap());
     this.road = map.roadAt(car.x, car.z);
-    this.offRoad = this.road === null || this.road.distance > this.road.road.half + 0.5;
+    this.offRoad = (this.road === null || this.road.distance > this.road.road.half + 0.5) && !map.isPaved(car.x, car.z);
     if (map.inWater(car.x, car.z)) {
       this.sunkFor = villageConfig.sunk;
       this.onEvent('splash');
