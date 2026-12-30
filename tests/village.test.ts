@@ -76,7 +76,7 @@ describe('Ivana Franka Street', () => {
 
   it('stops a car at the blue fence', () => {
     const drive = new VillageDrive(map);
-    const [x, z] = onFranka(15, 6.5);
+    const [x, z] = onFranka(26, 6.5);
     Object.assign(drive.car, { x, z, heading: Math.atan2(0.889, -0.457), vx: 0, vz: 0 });
     for (let i = 0; i < 3 / STEP; i++) drive.step(go);
     const out = (drive.car.x - 845.9) * 0.889 - (drive.car.z - 1703.3) * 0.457;

@@ -6,7 +6,7 @@ import { FRANKA_BUILDINGS, FRANKA_FENCES, FRANKA_PAVING, FRANKA_RESERVED, FRANKA
  * Placed by hand from photos, on top of what OpenStreetMap has. North is +Z and east is -X.
  */
 
-export type BuildingStyle = 'school' | 'townhall' | 'shop' | 'garages' | 'red-roof' | 'factory' | 'boiler-house' | 'metal-shed' | 'white-brick' | 'orange-brick' | 'yellow-brick';
+export type BuildingStyle = 'school' | 'townhall' | 'shop' | 'garages' | 'red-roof' | 'factory' | 'boiler-house' | 'metal-shed' | 'white-brick' | 'outbuilding' | 'orange-brick' | 'yellow-brick';
 export type Surface = 'tiles' | 'border' | 'concrete' | 'turf' | 'lawn' | 'sand' | 'soil' | 'patch';
 export type FenceStyle = 'sheet' | 'pickets' | 'iron' | 'net' | 'concrete' | 'brick' | 'boards';
 export type TreeKind = 'willow' | 'spruce' | 'maple' | 'bush' | 'vine' | 'poplar' | 'oak' | 'apple' | 'spirea' | 'flowers';

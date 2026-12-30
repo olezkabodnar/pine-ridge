@@ -229,7 +229,7 @@ function createSports(): Mesh {
 }
 
 /** A house of bricks with a slate roof, and windows in white frames. */
-const brickHouse = (wall: number, roof: number, { steep = 0.42, frames = 0xf1eee6 } = {}) => (mesh: MeshBuilder, { outline: o, height }: Block, { masonry, roofs }: BuildingParts): Object3D[] => {
+const brickHouse = (wall: number, roof: number, { steep = 0.42, frames = 0xf1eee6, attic = true } = {}) => (mesh: MeshBuilder, { outline: o, height }: Block, { masonry, roofs }: BuildingParts): Object3D[] => {
   const [w, d] = [Math.hypot(o[2] - o[0], o[3] - o[1]), Math.hypot(o[4] - o[2], o[5] - o[3])];
   // The first corner is at the back on the left, the last one at the front
   const angle = Math.atan2(o[6] - o[0], o[7] - o[1]);
@@ -237,11 +237,12 @@ const brickHouse = (wall: number, roof: number, { steep = 0.42, frames = 0xf1eee
   at.box(w + 0.2, 0.55, d + 0.2, 0, 0, 0, paintOf(0x86817a));
   walls.box(w, height, d, 0, 0, 0, paintOf(wall));
   walls.roof(w, d, height, d * steep, 0.55, paintOf(roof), paintOf(wall), roofs);
-  at.box(0.6, 1.5, 0.6, w * 0.2, height + d * steep * 0.6, -d * 0.12, paintOf(0x8c5240));
-  for (const side of [0, 1]) for (const x of [-w * 0.3, 0, w * 0.3]) windowAt(at, side, d / 2, x, 1, 1.4, 1.5, paintOf(frames));
+  if (attic) at.box(0.6, 1.5, 0.6, w * 0.2, height + d * steep * 0.6, -d * 0.12, paintOf(0x8c5240));
+  const tall = Math.min(1.5, height - 1.5);
+  for (const side of [0, 1]) for (const x of [-w * 0.3, 0, w * 0.3]) windowAt(at, side, d / 2, x, 1, 1.4, tall, paintOf(frames));
   for (const side of [2, 3]) {
-    for (const z of [-d * 0.24, d * 0.24]) windowAt(at, side, w / 2, z, 1, 1.3, 1.5, paintOf(frames));
-    windowAt(at, side, w / 2, 0, height + 0.7, 1, 1, paintOf(frames));
+    if (d > 5) for (const z of [-d * 0.24, d * 0.24]) windowAt(at, side, w / 2, z, 1, 1.3, tall, paintOf(frames));
+    if (attic) windowAt(at, side, w / 2, 0, height + 0.7, 1, 1, paintOf(frames));
   }
   return [];
 };
@@ -317,6 +318,7 @@ const BUILDINGS: Record<NonNullable<Block['style']>, (mesh: MeshBuilder, block: 
     return [];
   },
   'white-brick': brickHouse(0xebe6da, 0x6f6d68, { steep: 0.46 }),
+  outbuilding: brickHouse(0xe3ddcf, 0x9a9b97, { steep: 0.2, attic: false }),
   'orange-brick': brickHouse(0xc98348, 0x8d7763),
   'yellow-brick': brickHouse(0xc79a62, 0x8f9896, { frames: 0x7fb3b0 }),
   // Steep steel sheets below, slate on top, and a white wall with small dark windows
