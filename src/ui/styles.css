@@ -37,6 +37,13 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .standings b { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; }
 .standings i { width: 12px; height: 12px; border-radius: 2px; outline: 1px solid rgb(0 0 0 / 0.35); }
 
+.village-map { position: absolute; top: 24px; right: 24px; overflow: hidden; border-radius: 6px; border: 4px solid var(--ink); background: var(--ink); }
+.village-map canvas { display: block; }
+.village-map small { display: block; padding: 2px 6px 1px; font-size: 12px; text-align: right; color: var(--cream); }
+.village-map.big { top: 50%; right: 50%; transform: translate(50%, -50%); }
+.street { top: 24px; left: 24px; padding: 12px 18px; min-width: 196px; max-width: 30vw; border-left: 6px solid var(--orange); }
+.street b { display: block; font-size: 26px; line-height: 1.15; }
+.street span { font-size: 17px; }
 .damage { left: 24px; bottom: 24px; padding: 10px; }
 .damage svg { display: block; width: 150px; height: 164px; }
 .damage path { stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; transition: fill 0.25s; }
@@ -124,6 +131,7 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 #hud[data-theme='snow'] { --accent: #94dbff; }
 #hud[data-theme='stunt'] { --accent: #ff9447; }
 #hud[data-theme='arena'] { --accent: #84e08f; }
+#hud[data-theme='village'] { --accent: #ffd84a; }
 
 :is(.hub, .menu) { color: #fff; }
 :is(.hub, .menu) button {
@@ -296,13 +304,15 @@ kbd { display: inline-block; padding: 1px 7px; margin-right: 3px; font: inherit;
   .tracks small { display: none; }
 }
 
-:is([data-screen='title'], [data-screen='lobby'], [data-screen='garage']) :is(.times, .standings, .map, .damage, .items, .dash, .pit, .warning, .message, .count, .replay, .score, .chain) { display: none; }
+:is([data-screen='title'], [data-screen='lobby'], [data-screen='garage']) :is(.times, .standings, .map, .village-map, .street, .damage, .items, .dash, .pit, .warning, .message, .count, .replay, .score, .chain) { display: none; }
 [data-mode='solo']:not([data-contest]) .standings, [data-mode='solo'] [data-id='leaveRace'], [data-mode='online'] :is([data-id='restart'], [data-id='toMenu']) { display: none !important; }
 #hud:not([data-mode='online'][data-host='true']) [data-id='endRace'] { display: none !important; }
 /* Hidden but still laid out, because its size is measured. */
 :is([data-screen='title'], [data-screen='lobby'], [data-screen='garage']) .mirror { visibility: hidden; }
 [data-screen='garage'] .garage-menu { display: block; }
 [data-screen='paused'] .count { display: none; }
+.credit { margin-top: 6px; font-size: 14px; }
+.credit a { color: inherit; pointer-events: auto; }
 [hidden] { display: none !important; }
 
 .score { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); display: flex; font-weight: 700; font-variant-numeric: tabular-nums; border-radius: 6px; overflow: hidden; }
@@ -315,6 +325,8 @@ kbd { display: inline-block; padding: 1px 7px; margin-right: 3px; font: inherit;
 .replay kbd { margin-left: 6px; }
 #hud:has(.replay:not([hidden])) :is(.dash, .message) { display: none; }
 [data-game='arena'] :is(.times, .standings, .map, .damage, .items, .pit, .warning, .mirror, .chain),
+[data-game='village'] :is(.times, .standings, .map, .damage, .items, .pit, .warning, .chain),
+#hud:not([data-game='village']) :is(.village-map, .street),
 #hud:not([data-game='arena']) .score { display: none; }
 
 @media (prefers-reduced-motion: reduce) { .count.visible { animation: none; } }

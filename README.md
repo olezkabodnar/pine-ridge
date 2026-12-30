@@ -31,9 +31,21 @@ On Volcano Bay, the blue arrows speed the car up. Keep your speed in the loop: t
 
 ## Main menu
 
-Choose what to play at the top: **Time trial** (alone, against the clock), **Drift** (for points, against bots and friends, or alone), **Race** (against bots and friends) or **Car Soccer**. The cars of everyone in your party stand on the starting grid behind the menu. **Garage** changes your car, and **Settings** has the graphics, the sound and the keys.
+Choose what to play at the top: **Free ride** (the village of Babyntsi, alone), **Time trial** (alone, against the clock), **Drift** (for points, against bots and friends, or alone), **Race** (against bots and friends) or **Car Soccer**. The cars of everyone in your party stand on the starting grid behind the menu. **Garage** changes your car, and **Settings** has the graphics, the sound and the keys.
 
 **Invite friends** in the party panel opens a room. Send the link, or the 4-letter code. The panel shows who is there and has a chat, which also works from the pause menu (Esc) during a race. The code is in `src/ui/Hub.ts`, `src/ui/Chat.ts` and `src/core/PartyLineUp.ts`.
+
+## Free ride
+
+Drive wherever you like in Babyntsi, a real village in the Kyiv region. The streets and their names, ponds, forest, bus stops and about 100 buildings are from [OpenStreetMap](https://www.openstreetmap.org/copyright), © OpenStreetMap contributors, under the ODbL. The map is 4.2 by 4.4 km, at real size.
+
+What the map does not have is made up: most houses, and all fences, poles and single trees. Roads are a little wider than the real ones, and the land is flat.
+
+- Dirt roads are slower and looser than asphalt, and grass is slower still. Houses, fences, poles and trees stop the car, but do not damage it.
+- A car that ends up in a pond comes back on the nearest road. **R** does the same at any time.
+- **C** shows the whole village on the map.
+
+The code is in `src/village/`, and the values are in `src/config/village.ts`. `scripts/pack-village.mjs` makes `src/village/babyntsi.json` from OpenStreetMap data; the query is at the top of the script.
 
 ## Drift
 
@@ -71,7 +83,8 @@ The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each p
 | Space | Handbrake |
 | Shift or N | Nitro. Refills slowly, or quickly while drifting |
 | E, Q | Use the item in that slot (online races) |
-| R | Restart (time trial and drift) |
+| R | Restart (time trial and drift), or back to the road (free ride) |
+| C | Big map (free ride) |
 | Esc or P | Pause |
 | M | Sound on or off |
 
@@ -170,6 +183,7 @@ src/
   items/          Item boxes, oil, rockets and shields
   net/            Messages, room connection and other players' cars
   audio/          Generated engine, tyre and impact sounds
+  village/        Free ride: the map of Babyntsi, driving in it, and how it is drawn
   ui/             Menus and in-race display
   config/         Car handling values and track layouts
 server/           Online rooms, and the web server for the built game

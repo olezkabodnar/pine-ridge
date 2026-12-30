@@ -6,6 +6,7 @@ import { ChaseCamera } from '../camera/ChaseCamera';
 import { BOT_NAMES, QUICK_BOTS } from '../config/bots';
 import { DEFAULT_CUP_LENGTH } from '../config/cup';
 import { ARENA_ID, TEAMS } from '../config/arena';
+import { VILLAGE_ID } from '../config/village';
 import { botLook, loadLook, paintOf, sameLook, saveLook, type CarLook } from '../config/garage';
 import { loadGraphics, saveGraphics, type GraphicsPreset } from '../config/graphics';
 import { PLAYER_COLORS, RACE_LAPS, toCss } from '../config/players';
@@ -39,7 +40,9 @@ import { Hub, partyOrder, type DriftResult, type RaceSetup } from '../ui/Hub';
 import { CarRig } from '../vehicles/CarRig';
 import { gearbox } from '../vehicles/gearbox';
 import { GarageMenu } from '../ui/GarageMenu';
-import { PartyLineUp } from './PartyLineUp';
+import { FreeRide } from '../village/FreeRide';
+import { villageMap } from '../village/VillageMap';
+import { onPitch, PartyLineUp, type Place } from './PartyLineUp';
 import { Showroom } from './Showroom';
 import { View } from './View';
 
@@ -82,6 +85,8 @@ export class Game {
   arenaDriver: () => ArenaControls;
   /** The ball game. While it is active, everything about races is hidden and stands still. */
   readonly arena: ArenaMode;
+  /** Free ride in the village. While it is active, races stand still too. */
+  readonly village: FreeRide;
 
   /** Maps that have been shown so far. */
   private readonly worlds = new Map<string, World>();
@@ -170,6 +175,11 @@ export class Game {
       look: () => this.look,
       showParty: (dt) => this.lineUp.update(this.view.camera, dt),
     });
+    this.village = new FreeRide(this.view, this.audio, this.hud, {
+      look: () => this.look,
+      showParty: (dt) => this.lineUp.update(this.view.camera, dt),
+    });
+    this.village.setGraphics(this.graphics);
     window.addEventListener('blur', () => this.screen === 'racing' && !this.isOnline && this.setScreen('paused'));
 
     this.sim = new CarSimulation(this.path);
@@ -203,8 +213,10 @@ export class Game {
     if (action === 'mute') this.toggleSound();
     else if (action === 'start' && this.screen === 'title') this.startChosen();
     else if (action === 'start' && this.screen === 'paused') this.setScreen('racing');
+    else if (action === 'restart' && inRace && this.village.active) this.backToRoad();
     else if (action === 'restart' && inRace && !this.isOnline) this.beginSolo();
     else if (action === 'camera' && inRace && this.arena.active) this.arena.toggleBallCam();
+    else if (action === 'camera' && inRace && this.village.active) this.hud.toggleVillageMap();
     else if (action === 'item1' && this.screen === 'racing') this.useItem(0);
     else if (action === 'item2' && this.screen === 'racing') this.useItem(1);
     else if (action === 'pause' && this.screen === 'garage') this.closeGarage();
@@ -212,9 +224,16 @@ export class Game {
     else if (action === 'pause' && inRace) this.setScreen(this.screen === 'paused' ? 'racing' : 'paused');
   }
 
+  /** Free ride has nothing to restart, but a car can get stuck. */
+  private backToRoad(): void {
+    this.village.toRoad();
+    this.setScreen('racing');
+  }
+
   private beginSolo(): void {
     this.driftResults = null;
-    if (this.arena.active) this.arena.startSolo();
+    if (this.village.active) this.village.start();
+    else if (this.arena.active) this.arena.startSolo();
     else if (this.isDrift) this.beginDrift(this.setup.bots);
     else this.placeCar(new CarSimulation(this.path));
     this.setScreen('racing');
@@ -283,6 +302,11 @@ export class Game {
 
   /** The map to show when there is no room. */
   private get chosenTrack(): string {
+    return this.mode === 'free' ? VILLAGE_ID : this.roomTrack;
+  }
+
+  /** The map for a new room. Free ride is only for one. */
+  private get roomTrack(): string {
     return this.mode === 'soccer' ? ARENA_ID : (findTrack(loadTrackChoice()) ?? TRACKS[0]).id;
   }
 
@@ -297,7 +321,7 @@ export class Game {
 
   private sendMode(): void {
     this.room?.send({ t: 'drift', on: this.mode === 'drift' });
-    this.room?.send({ t: 'track', id: this.chosenTrack });
+    this.room?.send({ t: 'track', id: this.roomTrack });
   }
 
   private pickTrack(id: string): void {
@@ -329,7 +353,8 @@ export class Game {
 
   /** Leaves a solo race. */
   private backToMenu(): void {
-    if (this.arena.active) this.arena.stop();
+    if (this.village.active) this.village.stop();
+    else if (this.arena.active) this.arena.stop();
     else this.placeCar(new CarSimulation(this.path));
     this.setScreen('title');
   }
@@ -365,7 +390,7 @@ export class Game {
       ? partyOrder(party.room, party.me).map((p) => (p.id === party.me.id ? { ...p, look: this.look } : p))
           .map((p) => ({ id: p.id === party.me.id ? 'me' : p.id, look: p.look, color: paint(p), name: p.id === party.me.id ? null : p.name }))
       : [{ id: 'me', look: this.look, color: paint({ slot: this.slot, look: this.look, team: 0 }), name: null }];
-    this.lineUp.set(members, inArena ? null : this.path);
+    this.lineUp.set(members, inArena ? onPitch : this.village.active ? inVillage : this.path);
   }
 
   /** Resets everything for a new race with this car. */
@@ -402,6 +427,7 @@ export class Game {
     this.room?.send({ t: 'look', look: this.look });
     this.useSlot(this.slot);
     this.arena.refreshLook();
+    this.village.refreshLook();
     this.setScreen(this.beforeGarage);
   }
 
@@ -717,6 +743,8 @@ export class Game {
   private setGraphics(preset: GraphicsPreset): void {
     this.graphics = preset;
     this.view.setGraphics(preset);
+    // Not there yet when the game starts
+    this.village?.setGraphics(preset);
     for (const world of this.worlds.values()) world.setGraphics(preset);
     this.hud.setGraphics(preset);
     this.hub.setGraphics(preset);
@@ -738,6 +766,17 @@ export class Game {
 
   /** Switches to another map and puts the car on its grid. */
   private setTrack(id: string): void {
+    if (id === VILLAGE_ID) {
+      if (this.village.active) return;
+      if (this.arena.active) this.arena.exit();
+      this.world.group.visible = false;
+      this.rig.hide();
+      return this.village.enter();
+    }
+    if (this.village.active) {
+      this.village.exit();
+      if (id !== ARENA_ID) this.rig.show();
+    }
     if (id === ARENA_ID) {
       if (this.arena.active) return;
       this.world.group.visible = false;
@@ -775,7 +814,7 @@ export class Game {
     if (rig !== this.rig) this.rig.hide();
     this.rig = rig;
     rig.setName(null);
-    if (!this.arena.active) rig.show();
+    if (!this.arena.active && !this.village.active) rig.show();
   }
 
   private createRace(): TimeTrial {
@@ -810,6 +849,7 @@ export class Game {
     if (this.screen === 'garage') return this.showroom?.render(this.view.renderer, dt);
     const inMenu = (this.screen === 'title' || this.screen === 'lobby') && !this.isOnline;
     this.lineUp.visible = inMenu;
+    if (this.village.active) return this.village.frame(dt, this.screen, this.driver());
     if (this.arena.active) return this.arena.frame(dt, this.screen, this.arenaDriver());
     this.rig.root.visible = !inMenu;
     const now = performance.now();
@@ -965,4 +1005,10 @@ export class Game {
       if (online && e.lap >= online.room.laps) this.finishOnlineRace(online);
     }
   }
+}
+
+/** On the road where free ride starts. */
+function inVillage(i: number): Place {
+  const { x, z, heading } = villageMap().start;
+  return { x: x - Math.sin(heading) * i * 6, y: 0, z: z - Math.cos(heading) * i * 6, heading };
 }

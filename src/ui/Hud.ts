@@ -6,12 +6,15 @@ import type { PitStatus } from '../race/Simulation';
 import type { MatchInfo } from '../arena/Match';
 import { ARENA_NAME } from '../config/arena';
 import type { TrackPath } from '../tracks/TrackPath';
+import { VILLAGE_NAME } from '../config/village';
+import type { VillageMap } from '../village/VillageMap';
 import { carConfig } from '../config/car';
 import type { GraphicsPreset } from '../config/graphics';
 import type { HeldItem } from '../config/items';
 import { escapeHtml, formatDelta, formatPoints, formatTime } from './format';
 import { GraphicsPicker } from './GraphicsPicker';
 import { Chat, type ShownLine } from './Chat';
+import { VillageMiniMap } from './VillageMiniMap';
 import { ITEM_ICONS, ITEM_NAMES } from './itemIcons';
 
 export type Screen = 'title' | 'garage' | 'lobby' | 'racing' | 'paused';
@@ -42,6 +45,8 @@ const template = `
   <ol class="panel standings" data-id="standings" aria-label="Positions"></ol>
   <div class="mirror" data-id="mirror" aria-hidden="true"></div>
   <svg class="map" data-id="map" aria-hidden="true"></svg>
+  <div data-id="villageMap"></div>
+  <section class="panel street" aria-label="Street"><b data-id="street" lang="uk"></b><span data-id="surface"></span></section>
   <section class="panel damage" aria-label="Car damage">
     <svg viewBox="0 0 150 164" aria-hidden="true">
       <g class="wheels"><rect x="42" y="36" width="9" height="25" rx="2"/><rect x="99" y="36" width="9" height="25" rx="2"/><rect x="42" y="103" width="9" height="25" rx="2"/><rect x="99" y="103" width="9" height="25" rx="2"/></g>
@@ -76,7 +81,7 @@ const template = `
       <p data-id="pausePlace"></p>
       <div class="actions">
         <button data-id="resume">Resume <kbd>Esc</kbd></button>
-        <button data-id="restart">Restart <kbd>R</kbd></button>
+        <button data-id="restart"><span data-id="restartText">Restart</span> <kbd>R</kbd></button>
         <button data-id="toMenu">Main menu</button>
         <button data-id="endRace">End race for everyone</button>
         <button data-id="leaveRace">Leave room</button>
@@ -92,6 +97,7 @@ export class Hud {
   private readonly lights: HTMLElement[];
   readonly chat: Chat;
   private readonly graphics: GraphicsPicker;
+  private readonly villageMap = new VillageMiniMap();
   private marker!: SVGCircleElement;
   private pitLimit = 0;
   private laps: number | null = null;
@@ -109,6 +115,7 @@ export class Hud {
     this.el.pauseGraphics.replaceWith(this.graphics.element);
     this.chat = new Chat(actions.chat);
     this.el.pauseChat.replaceWith(this.chat.element);
+    this.el.villageMap.replaceWith(this.villageMap.element);
     // Blur after a click, so Space and Enter do not press the button again while driving.
     for (const name of ['resume', 'restart', 'toMenu', 'endRace', 'leaveRace', 'pauseSound'] as const) {
       this.el[name].addEventListener('click', () => {
@@ -140,9 +147,34 @@ export class Hud {
     this.timers.chat = window.setTimeout(() => toast.classList.remove('visible'), 5000);
   }
 
+  /** Switches to the display of free ride. */
+  setVillage(map: VillageMap): void {
+    this.root.dataset.game = 'village';
+    this.el.restartText.textContent = 'Back to the road';
+    this.el.pausePlace.textContent = VILLAGE_NAME;
+    this.villageMap.setMap(map);
+    this.villageMap.toggleBig(false);
+  }
+
+  /** Which street the car is on, and what it drives on. */
+  setStreet(name: string, surface: string): void {
+    this.el.street.textContent = name;
+    this.el.surface.textContent = surface;
+  }
+
+  updateVillage(x: number, z: number, heading: number): void {
+    this.villageMap.update(x, z, heading);
+  }
+
+  /** Shows the whole village, or only the streets close by. */
+  toggleVillageMap(): void {
+    this.villageMap.toggleBig();
+  }
+
   /** Switches to the ball game's display. */
   setArena(): void {
     this.root.dataset.game = 'arena';
+    this.el.restartText.textContent = 'Restart';
     this.el.pausePlace.textContent = ARENA_NAME;
   }
 
@@ -162,6 +194,7 @@ export class Hud {
 
   setTrack(path: TrackPath): void {
     this.root.dataset.game = 'race';
+    this.el.restartText.textContent = 'Restart';
     const { name, pit } = path.config;
     this.el.pausePlace.textContent = name;
     this.pitLimit = Math.round(pit.speedLimit * 3.6);

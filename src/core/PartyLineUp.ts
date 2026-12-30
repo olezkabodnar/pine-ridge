@@ -14,7 +14,7 @@ export interface PartyMember {
   name: string | null;
 }
 
-interface Place { x: number; y: number; z: number; heading: number }
+export interface Place { x: number; y: number; z: number; heading: number }
 
 interface ParkedCar {
   key: string;
@@ -45,12 +45,12 @@ export class PartyLineUp {
     this.group.visible = on;
   }
 
-  /** Without a path, the cars stand on the pitch of Car Soccer. */
-  set(members: readonly PartyMember[], path: TrackPath | null): void {
+  /** The cars stand on the grid of a track, or where `where` says. */
+  set(members: readonly PartyMember[], where: TrackPath | ((i: number) => Place)): void {
     for (const [id, car] of this.cars) if (!members.some((m) => m.id === id)) this.remove(id, car);
     const wasEmpty = this.cars.size === 0;
     members.forEach(({ id, look, color, name }, i) => {
-      const place = path ? onGrid(path, i) : onPitch(i);
+      const place = typeof where === 'function' ? where(i) : onGrid(where, i);
       if (i === 0) this.lead = place;
       const key = JSON.stringify([look, color, name]);
       const old = this.cars.get(id);
@@ -108,7 +108,8 @@ function onGrid(path: TrackPath, i: number): Place {
   return { x: car.x, y: projection.height, z: car.z, heading: car.heading };
 }
 
-function onPitch(i: number): Place {
+/** On the pitch of Car Soccer. */
+export function onPitch(i: number): Place {
   const { behind, right } = gridPlace(i);
   return { x: 10.8 - right, y: 0, z: 20 - behind, heading: 0 };
 }
