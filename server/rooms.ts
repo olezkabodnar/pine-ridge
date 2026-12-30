@@ -7,7 +7,7 @@ import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS } from '../src/config/players';
 import { Match } from '../src/arena/Match';
 import { ARENA_ID, type Team } from '../src/config/arena';
 import { findTrack, TRACKS } from '../src/config/track';
-import { isBallEvent, isBotStates, isItemEvent, isPackedSnapshot, type ChatLine, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
+import { isBallEvent, isBotStates, isItemEvent, isPackedSnapshot, isScore, scoreOf, type ChatLine, type PlayerInfo, type RoomInfo, type ServerMessage } from '../src/net/protocol';
 import { roundPoints } from '../src/race/cup';
 
 /** Letters that are easy to read out: no I, L or O. */
@@ -16,6 +16,8 @@ const CODE_LENGTH = 4;
 const MAX_ROOMS = 500;
 /** After the first car finishes, the rest have this long. */
 export const FINISH_WINDOW_MS = 60_000;
+/** Longer, because the best drifter is often not the fastest. Then everyone keeps the points they have. */
+export const DRIFT_WINDOW_MS = 120_000;
 
 const MATCH_TICK_MS = 100;
 
@@ -29,6 +31,8 @@ interface Room extends RoomInfo {
   /** The last messages, for players who join later. */
   chat: ChatLine[];
   /** Set while a ball game is on. */
+  /** Drift points so far, by player. */
+  live: Map<string, number>;
   /** Points of players who left, by name, in case they come back. */
   left: Map<string, number>;
   play?: { match: Match; ticker: ReturnType<typeof setInterval> };
@@ -78,16 +82,19 @@ export class Rooms {
     const actor = m.bot === undefined ? player : isHost ? room.players.find((p) => p.bot && p.id === m.bot) : undefined;
     if (!actor) return;
     if (m.t === 'state' && player.racing && isPackedSnapshot(m.s)) {
+      room.live.set(player.id, scoreOf(m.s));
       this.sendToOthers(room, player, { t: 'state', id: player.id, s: m.s });
     } else if (m.t === 'botStates' && isHost && room.phase === 'racing' && isBotStates(m.s)) {
       const bots = new Set(room.players.filter((p) => p.bot).map((p) => p.id));
-      this.sendToOthers(room, player, { t: 'botStates', s: m.s.filter(([id]) => bots.has(id)) });
+      const states = m.s.filter(([id]) => bots.has(id));
+      for (const [id, s] of states) room.live.set(id, scoreOf(s));
+      this.sendToOthers(room, player, { t: 'botStates', s: states });
     } else if (m.t === 'bots' && isHost && room.phase !== 'racing' && BOT_LEVELS.includes(m.level as BotLevel)) {
       if (!Number.isInteger(m.count) || (m.count as number) < 0 || (m.count as number) > MAX_BOTS) return;
       room.bots = { count: m.count as number, level: m.level as BotLevel };
       this.syncBots(room);
       this.broadcastRoom(room);
-    } else if (m.t === 'item' && room.items && room.phase === 'racing' && actor.racing && isItemEvent(m.e)) {
+    } else if (m.t === 'item' && room.items && !room.drift && room.phase === 'racing' && actor.racing && isItemEvent(m.e)) {
       this.sendToOthers(room, player, { t: 'item', id: actor.id, e: m.e });
     } else if (m.t === 'track' && isHost && room.phase !== 'racing' && (m.id === ARENA_ID || findTrack(m.id))) {
       room.trackId = m.id as string;
@@ -110,12 +117,17 @@ export class Rooms {
     } else if (m.t === 'items' && isHost && room.phase !== 'racing' && typeof m.on === 'boolean') {
       room.items = m.on;
       this.broadcastRoom(room);
+    } else if (m.t === 'drift' && isHost && room.phase !== 'racing' && typeof m.on === 'boolean') {
+      room.drift = m.on;
+      this.broadcastRoom(room);
     } else if (m.t === 'start' && isHost && room.phase !== 'racing') this.start(room);
     else if (m.t === 'end' && isHost && room.phase === 'racing') this.endRace(room, 'lobby');
     else if (m.t === 'finish' && !room.play && room.phase === 'racing' && actor.racing && actor.finish === null) {
       if (typeof m.time !== 'number' || !(m.time > 0 && m.time < 7200)) return;
+      if (room.drift && !isScore(m.score)) return;
       actor.finish = m.time;
-      room.timer ??= setTimeout(() => this.endRace(room, 'results'), FINISH_WINDOW_MS);
+      if (room.drift) actor.score = m.score as number;
+      room.timer ??= setTimeout(() => this.endRace(room, 'results'), room.drift ? DRIFT_WINDOW_MS : FINISH_WINDOW_MS);
       if (!this.endIfDone(room)) this.broadcastRoom(room);
     }
   }
@@ -159,7 +171,7 @@ export class Rooms {
     let room: Room | undefined;
     if (code === undefined) {
       if (this.rooms.size >= MAX_ROOMS) return client.send({ t: 'error', message: 'The server is full. Try again later.' });
-      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, match: null, cup: { rounds: DEFAULT_CUP_LENGTH, played: 0 }, bots: { count: 0, level: 'normal' }, left: new Map(), chat: [], items: true, players: [], clients: new Map() };
+      room = { code: this.newCode(), hostId: '', phase: 'lobby', laps: RACE_LAPS, trackId: TRACKS[0].id, match: null, cup: { rounds: DEFAULT_CUP_LENGTH, played: 0 }, bots: { count: 0, level: 'normal' }, left: new Map(), live: new Map(), chat: [], drift: false, items: true, players: [], clients: new Map() };
       this.rooms.set(room.code, room);
     } else {
       room = this.rooms.get(String(code).trim().toUpperCase());
@@ -172,7 +184,7 @@ export class Rooms {
     const cleaned = cleanName(name);
     const points = room.left.get(cleaned) ?? 0;
     room.left.delete(cleaned);
-    const player: PlayerInfo = { id: randomUUID(), name: cleaned, look: cleanLook(look), bot: false, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: smallerTeam(humans), goals: 0 };
+    const player: PlayerInfo = { id: randomUUID(), name: cleaned, look: cleanLook(look), bot: false, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, score: null, team: smallerTeam(humans), goals: 0 };
     room.hostId ||= player.id;
     room.players.push(player);
     this.syncBots(room);
@@ -192,7 +204,7 @@ export class Rooms {
     while (room.players.length - humans.length < wanted) {
       const name = BOT_NAMES.find((n) => !room.players.some((p) => p.bot && p.name === n))!;
       const points = room.left.get(`bot:${name}`) ?? 0;
-      room.players.push({ id: randomUUID(), name, look: botLook(BOT_NAMES.indexOf(name)), bot: true, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, team: 0, goals: 0 });
+      room.players.push({ id: randomUUID(), name, look: botLook(BOT_NAMES.indexOf(name)), bot: true, points, gained: 0, slot: freeSlot(room), racing: false, finish: null, score: null, team: 0, goals: 0 });
     }
     // After a match the teams stay as they were, so the result still makes sense
     const sorted = [...humans];
@@ -219,7 +231,7 @@ export class Rooms {
   private award(room: Room): void {
     const { cup, play } = room;
     if (cup.rounds === 0 || (play && !play.match.finished)) return;
-    const points = roundPoints(room.players, play ? play.match.info.score : null);
+    const points = roundPoints(room.players, play ? play.match.info.score : null, room.drift);
     if (points.size === 0) return;
     cup.played++;
     for (const p of room.players) {
@@ -233,7 +245,10 @@ export class Rooms {
     for (const p of room.players) p.racing = false;
     this.syncBots(room);
     room.phase = 'racing';
-    for (const p of room.players) Object.assign(p, { racing: true, finish: null, goals: 0, gained: 0 });
+    room.live.clear();
+    // The ball game has its own rules
+    if (room.trackId === ARENA_ID) room.drift = false;
+    for (const p of room.players) Object.assign(p, { racing: true, finish: null, score: null, goals: 0, gained: 0 });
     room.match = null;
     if (room.trackId === ARENA_ID) this.startMatch(room);
     this.broadcastRoom(room);
@@ -282,15 +297,18 @@ export class Rooms {
   }
 
   private endRace(room: Room, phase: 'lobby' | 'results'): void {
+    if (phase === 'results' && room.drift) {
+      for (const p of room.players) if (p.racing && p.finish === null) p.score = room.live.get(p.id) ?? 0;
+    }
     if (phase === 'results') this.award(room);
     this.stopTimers(room);
     room.phase = phase;
-    if (phase === 'lobby') for (const p of room.players) Object.assign(p, { racing: false, finish: null });
+    if (phase === 'lobby') for (const p of room.players) Object.assign(p, { racing: false, finish: null, score: null });
     this.syncBots(room);
     this.broadcastRoom(room);
   }
 
-  private broadcastRoom({ clients: _clients, timer: _timer, play: _play, left: _left, chat: _chat, ...info }: Room): void {
+  private broadcastRoom({ clients: _clients, timer: _timer, play: _play, left: _left, live: _live, chat: _chat, ...info }: Room): void {
     const room = this.rooms.get(info.code);
     if (room) this.broadcast(room, { t: 'room', room: info });
   }

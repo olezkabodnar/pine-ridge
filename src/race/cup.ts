@@ -1,8 +1,9 @@
 import { MATCH_POINTS, RACE_POINTS } from '../config/cup';
 import type { PlayerInfo } from '../net/protocol';
+import { rankByScore } from './standings';
 
 /** Championship points for one race or match. `score` is given for matches only. */
-export function roundPoints(players: readonly PlayerInfo[], score: readonly [number, number] | null): Map<string, number> {
+export function roundPoints(players: readonly PlayerInfo[], score: readonly [number, number] | null, drift = false): Map<string, number> {
   const racers = players.filter((p) => p.racing);
   if (score) {
     const [blue, orange] = score;
@@ -13,6 +14,11 @@ export function roundPoints(players: readonly PlayerInfo[], score: readonly [num
         return [p.id, result + p.goals * MATCH_POINTS.goal];
       }),
     );
+  }
+  if (drift) {
+    // Out of time, but with points, still counts
+    const drifters = rankByScore(racers.filter((p) => p.finish !== null || (p.score ?? 0) > 0));
+    return new Map(drifters.map((p, i) => [p.id, RACE_POINTS[i] ?? 0]));
   }
   const finished = racers.filter((p) => p.finish !== null).sort((a, b) => a.finish! - b.finish!);
   return new Map(finished.map((p, i) => [p.id, RACE_POINTS[i] ?? 0]));

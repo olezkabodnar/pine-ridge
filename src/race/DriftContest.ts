@@ -1,20 +1,19 @@
-import { BOT_NAMES, botSkills, type BotLevel } from '../config/bots';
+import { botSkills, type BotLevel } from '../config/bots';
 import { driftCar } from '../config/drift';
-import { botLook, type CarLook } from '../config/garage';
 import { localVelocity, noControls, type CarState, type Controls } from '../physics/carPhysics';
 import type { TrackPath } from '../tracks/TrackPath';
 import { DriftDriver } from './DriftDriver';
 import { DriftScore } from './DriftScore';
+import type { BotState, HostedBots } from './RaceBots';
 import { CarSimulation, gridPlace, STEP } from './Simulation';
 import { TimeTrial } from './TimeTrial';
 
-/** Longest time that is simulated for bots still driving when the player finishes. */
+/** Longest time that is simulated for bots still driving when the players are done. */
 const MAX_REST = 240;
 
 export interface DriftBot {
-  name: string;
+  id: string;
   slot: number;
-  look: CarLook;
   sim: CarSimulation;
   driver: DriftDriver;
   race: TimeTrial;
@@ -22,25 +21,46 @@ export interface DriftBot {
   controls: Controls;
   /** The car before the last step, for smooth drawing. */
   previous: CarState;
+  progress: number;
   finished: boolean;
 }
 
-/** Bots that try to score more drift points than the player. The player has the first place on the grid. */
-export class DriftContest {
-  readonly bots: DriftBot[];
+/** Bots that try to score more drift points than the players. Alone they run in the player's game, online in the host's. */
+export class DriftContest implements HostedBots {
+  readonly bots: DriftBot[] = [];
 
-  constructor(path: TrackPath, readonly laps: number, count: number, level: BotLevel, random: () => number = Math.random) {
-    this.bots = Array.from({ length: count }, (_, i) => {
-      const slot = i + 1;
-      const sim = new CarSimulation(path, gridPlace(slot), driftCar);
-      const race = new TimeTrial(path.length, path.config.sectors, sim.projection.distance, null);
-      const score = new DriftScore(race.progress, null);
-      sim.onStunt = (e) => (e === 'sharks' || e === 'lava' || e === 'fall') && score.drop();
-      return {
-        name: BOT_NAMES[i], slot, look: botLook(i), sim, race, score, driver: new DriftDriver(botSkills[level], random),
-        controls: noControls(), previous: { ...sim.car }, finished: false,
-      };
+  constructor(
+    private readonly path: TrackPath, readonly laps: number, private readonly level: BotLevel,
+    private readonly onFinish: (bot: DriftBot) => void = () => {}, private readonly random: () => number = Math.random,
+  ) {}
+
+  add(id: string, slot: number, from?: BotState): void {
+    const { path } = this;
+    const sim = new CarSimulation(path, gridPlace(slot), driftCar);
+    if (from) {
+      Object.assign(sim.car, from.car);
+      sim.projection = path.project(sim.car.x, sim.car.z);
+      sim.clock = from.clock;
+      sim.damage = from.damage;
+    }
+    const race = new TimeTrial(path.length, path.config.sectors, sim.projection.distance, null);
+    // The players' countdown decides when the bots start
+    race.countdown = 0;
+    if (from) {
+      race.progress = from.progress;
+      race.lap = Math.max(1, Math.floor(from.progress / path.length) + 1);
+    }
+    const score = new DriftScore(race.progress, null, from?.score);
+    sim.onStunt = (e) => (e === 'sharks' || e === 'lava' || e === 'fall') && score.drop();
+    this.bots.push({
+      id, slot, sim, race, score, driver: new DriftDriver(botSkills[this.level], this.random),
+      controls: noControls(), previous: { ...sim.car }, progress: race.progress, finished: false,
     });
+  }
+
+  /** Removes bots that are no longer in the room. */
+  keep(ids: ReadonlySet<string>): void {
+    for (let i = this.bots.length - 1; i >= 0; i--) if (!ids.has(this.bots[i].id)) this.bots.splice(i, 1);
   }
 
   /** Cars that can be bumped into. */
@@ -48,26 +68,30 @@ export class DriftContest {
     return this.bots.filter((b) => !b.finished).map((b) => b.sim.car);
   }
 
-  /** `player` is left out once it has finished. */
-  step(player: CarState | null): void {
+  /** `humans` are the cars of real players who have not finished. */
+  step(dt: number, humans: readonly CarState[]): void {
     for (const bot of this.bots) {
       const { sim, race, score } = bot;
       bot.previous = { ...sim.car };
-      if (race.running) {
-        const rivals = this.bots.filter((b) => b !== bot && !b.finished).map((b) => b.sim.car);
-        if (player) rivals.push(player);
-        bot.controls = bot.finished ? { ...noControls(), brake: localVelocity(sim.car).forward > 1 ? 0.6 : 0 } : bot.driver.drive(sim, null, rivals, STEP);
-        sim.step(bot.controls, bot.finished ? [] : rivals);
+      if (bot.finished) {
+        bot.controls = { ...noControls(), brake: localVelocity(sim.car).forward > 1 ? 0.6 : 0 };
+        sim.step(bot.controls);
+        continue;
       }
-      if (bot.finished) continue;
-      for (const e of race.update(STEP, sim.projection.distance)) if (e.type === 'lap') score.finishLap();
-      if (race.lap > this.laps) bot.finished = true;
-      else if (race.running) score.step(STEP, sim.car, race.progress, sim.canDrift, sim.railImpact);
+      const rivals = [...humans, ...this.bots.filter((b) => b !== bot && !b.finished).map((b) => b.sim.car)];
+      bot.controls = bot.driver.drive(sim, null, rivals, dt);
+      sim.step(bot.controls, rivals);
+      for (const e of race.update(dt, sim.projection.distance)) if (e.type === 'lap') score.finishLap();
+      bot.progress = race.progress;
+      if (race.lap > this.laps) {
+        bot.finished = true;
+        this.onFinish(bot);
+      } else score.step(dt, sim.car, race.progress, sim.canDrift, sim.railImpact);
     }
   }
 
-  /** Lets the bots that are still driving finish at once, so a fast player does not cut their laps short. */
+  /** Lets the bots that are still driving finish at once, so fast players do not cut their laps short. */
   finishRest(): void {
-    for (let t = 0; t < MAX_REST && this.bots.some((b) => !b.finished); t += STEP) this.step(null);
+    for (let t = 0; t < MAX_REST && this.bots.some((b) => !b.finished); t += STEP) this.step(STEP, []);
   }
 }

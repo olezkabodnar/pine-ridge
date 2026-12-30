@@ -19,7 +19,19 @@ interface RaceBot {
 }
 
 /** A place in the race to continue from, when another player's game takes over the bots. */
-export interface BotState { car: CarState; damage: Damage; progress: number; clock: number }
+export interface BotState { car: CarState; damage: Damage; progress: number; clock: number; score: number }
+
+/** The bots of an online race or drift contest, driven by the host's game. */
+export interface HostedBots {
+  readonly bots: { id: string; sim: CarSimulation; controls: Controls; progress: number; finished: boolean; score?: { total: number } }[];
+  add(id: string, slot: number, from?: BotState): void;
+  keep(ids: ReadonlySet<string>): void;
+  step(dt: number, humans: readonly CarState[], order: readonly string[]): void;
+  /** Only with items. */
+  receive?(event: ItemEvent, from: string): void;
+  /** Lets bots finish at once when all real players are done. Without it, their times are estimated. */
+  finishRest?(): void;
+}
 
 export interface BotEvents {
   onItem(id: string, event: ItemEvent): void;
@@ -27,7 +39,7 @@ export interface BotEvents {
 }
 
 /** All bots of one online race. They run in the host's game, which sends them to the other players. */
-export class RaceBots {
+export class RaceBots implements HostedBots {
   readonly bots: RaceBot[] = [];
 
   constructor(

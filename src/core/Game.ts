@@ -3,10 +3,10 @@ import type { ArenaControls } from '../arena/ArenaCar';
 import { ArenaMode } from '../arena/ArenaMode';
 import { GameAudio } from '../audio/GameAudio';
 import { ChaseCamera } from '../camera/ChaseCamera';
-import { QUICK_BOTS } from '../config/bots';
+import { BOT_NAMES, QUICK_BOTS } from '../config/bots';
 import { DEFAULT_CUP_LENGTH } from '../config/cup';
 import { ARENA_ID, TEAMS } from '../config/arena';
-import { loadLook, paintOf, sameLook, saveLook, type CarLook } from '../config/garage';
+import { botLook, loadLook, paintOf, sameLook, saveLook, type CarLook } from '../config/garage';
 import { loadGraphics, saveGraphics, type GraphicsPreset } from '../config/graphics';
 import { PLAYER_COLORS, RACE_LAPS, toCss } from '../config/players';
 import { driftCar } from '../config/drift';
@@ -21,14 +21,14 @@ import { RoomClient } from '../net/RoomClient';
 import { localVelocity, noControls, type CarState, type Controls } from '../physics/carPhysics';
 import { addImpact, isDamaged, noDamage, type Damage } from '../physics/damage';
 import { loadTrackChoice, saveTrackChoice } from '../race/trackChoice';
-import { loadMode, saveMode, type Mode } from '../race/modeChoice';
+import { loadMode, modeOf, saveMode, type Mode } from '../race/modeChoice';
 import { loadBestDrift, saveBestDrift } from '../race/bestDriftStore';
 import { loadBestLap, saveBestLap } from '../race/bestLapStore';
 import { DriftContest } from '../race/DriftContest';
 import { DriftScore, type DriftEvent } from '../race/DriftScore';
-import { RaceBots, type BotState } from '../race/RaceBots';
+import { RaceBots, type BotState, type HostedBots } from '../race/RaceBots';
 import { CarSimulation, gridPlace, STEP, type PitStatus, type StuntEvent } from '../race/Simulation';
-import { rank } from '../race/standings';
+import { rank, rankByScore } from '../race/standings';
 import { COUNTDOWN, TimeTrial, type RaceEvent } from '../race/TimeTrial';
 import type { TrackPath } from '../tracks/TrackPath';
 import { World } from '../tracks/World';
@@ -71,8 +71,9 @@ export class Game {
   race: TimeTrial;
   /** Only in drift mode. */
   drift: DriftScore | null = null;
-  /** The bots in drift mode, if there are any. */
+  /** The bots of a drift contest without a room. */
   contest: DriftContest | null = null;
+  private rivals: Pick<PlayerInfo, 'id' | 'name' | 'slot' | 'look'>[] = [];
   /** Of the last drift contest, best first, until something else is chosen. */
   private driftResults: DriftResult[] | null = null;
   private standingsIn = 0;
@@ -104,8 +105,8 @@ export class Game {
   private joining: { create: boolean; start: boolean } | null = null;
   private room: RoomClient | null = null;
   private online: OnlineRace | null = null;
-  /** The bots of an online race, if this player is the host. */
-  private bots: RaceBots | null = null;
+  /** The bots of an online race or drift contest, if this player is the host. */
+  private bots: HostedBots | null = null;
   private readonly garage: GarageMenu;
   private showroom: Showroom | null = null;
   private look = loadLook();
@@ -224,8 +225,10 @@ export class Game {
   private beginDrift(bots: number): void {
     this.placeCar(new CarSimulation(this.path, bots > 0 ? gridPlace(0) : undefined, driftCar));
     if (bots === 0) return;
-    this.contest = new DriftContest(this.path, RACE_LAPS, bots, this.setup.level);
-    for (const { slot, look, name } of this.contest.bots) {
+    this.contest = new DriftContest(this.path, RACE_LAPS, this.setup.level);
+    this.rivals = Array.from({ length: bots }, (_, i) => ({ id: BOT_NAMES[i], name: BOT_NAMES[i], slot: i + 1, look: botLook(i) }));
+    for (const { id, slot, look, name } of this.rivals) {
+      this.contest.add(id, slot);
       const rig = this.rigFor(slot, look);
       rig.setName(name);
       rig.show();
@@ -237,8 +240,9 @@ export class Game {
 
   private endContest(): void {
     if (!this.contest) return;
-    for (const { slot } of this.contest.bots) this.rigs[slot].hide();
+    for (const { slot } of this.rivals) this.rigs[slot].hide();
     this.contest = null;
+    this.rivals = [];
     this.hud.setLaps(null);
     this.hud.setRivals([]);
     this.hud.setContest(false);
@@ -250,7 +254,7 @@ export class Game {
         previous, current: sim.car, blend: this.accumulator / STEP, controls, damage: sim.damage, offRoad: sim.offRoad, trackIndex: sim.projection.index,
       }, eye, dt);
     }
-    this.hud.setRivals(contest.bots.map(({ sim, slot, look }) => ({ x: sim.car.x, z: sim.car.z, color: toCss(paintOf({ slot, look })) })));
+    this.hud.setRivals(contest.bots.map(({ sim }, i) => ({ x: sim.car.x, z: sim.car.z, color: toCss(paintOf(this.rivals[i])) })));
     this.standingsIn -= dt;
     if (this.standingsIn > 0) return;
     this.standingsIn = STANDINGS_INTERVAL;
@@ -260,7 +264,7 @@ export class Game {
   /** Most points first. */
   private rankDrifters(contest: DriftContest, drift: DriftScore): DriftResult[] {
     const me = { name: this.hub.playerName, color: toCss(paintOf({ slot: this.slot, look: this.look })), me: true, points: drift.total };
-    const bots = contest.bots.map(({ name, slot, look, score }) => ({ name, color: toCss(paintOf({ slot, look })), me: false, points: score.total }));
+    const bots = this.rivals.map((r, i) => ({ name: r.name, color: toCss(paintOf(r)), me: false, points: contest.bots[i].score.total }));
     return [me, ...bots].sort((a, b) => b.points - a.points);
   }
 
@@ -274,7 +278,7 @@ export class Game {
   // Main menu
 
   private get isDrift(): boolean {
-    return this.mode === 'drift' && !this.party;
+    return (this.party ? modeOf(this.party.room) : this.mode) === 'drift';
   }
 
   /** The map to show when there is no room. */
@@ -286,9 +290,14 @@ export class Game {
     this.mode = mode;
     this.driftResults = null;
     saveMode(mode);
-    if (this.party) this.room?.send({ t: 'track', id: this.chosenTrack });
+    if (this.party) this.sendMode();
     else this.setTrack(this.chosenTrack);
     this.refreshMenu();
+  }
+
+  private sendMode(): void {
+    this.room?.send({ t: 'drift', on: this.mode === 'drift' });
+    this.room?.send({ t: 'track', id: this.chosenTrack });
   }
 
   private pickTrack(id: string): void {
@@ -347,7 +356,7 @@ export class Game {
     const { id, sectors } = this.path.config;
     const inArena = this.arena.active;
     this.hub.show({
-      mode: party ? (party.room.trackId === ARENA_ID ? 'soccer' : 'race') : this.mode,
+      mode: party ? modeOf(party.room) : this.mode,
       trackId: id, best: loadBestLap(id, sectors)?.time, bestDrift: loadBestDrift(id), driftResults: this.driftResults, setup, joining: this.joining !== null, party,
     });
     if (this.isOnline) return;
@@ -412,7 +421,7 @@ export class Game {
       onBall: (id, event) => this.arena.receiveBall(id, event),
       onItem: (id, event) => {
         this.onItemEvent(id, event);
-        this.bots?.receive(event, id);
+        this.bots?.receive?.(event, id);
       },
       onChat: (lines) => this.onChat(lines),
       onEnd: (reason) => {
@@ -431,9 +440,9 @@ export class Game {
       this.useSlot(me.slot);
       history.replaceState(null, '', `?room=${room.code}`);
       if (joining.create) {
-        this.room?.send({ t: 'track', id: this.chosenTrack });
+        this.sendMode();
         // Friends come first: only somebody who chose to race bots gets them
-        this.sendSetup(this.mode === 'race' ? this.setup : { ...this.setup, bots: 0 });
+        this.sendSetup(this.mode === 'race' || this.mode === 'drift' ? this.setup : { ...this.setup, bots: 0 });
         if (joining.start) this.room?.send({ t: 'start' });
       }
       if (this.screen === 'garage') this.beforeGarage = 'lobby';
@@ -486,10 +495,10 @@ export class Game {
       this.arena.startOnline(room, me);
       return this.setScreen('racing');
     }
-    this.online = { room, me, startedAt: performance.now(), finished: false, sendIn: 0, standingsIn: 0, order: [me], items: room.items ? new ItemField(this.path, me.id) : null };
+    this.online = { room, me, startedAt: performance.now(), finished: false, sendIn: 0, standingsIn: 0, order: [me], items: room.items && !room.drift ? new ItemField(this.path, me.id) : null };
     this.opponents.begin(room.players.filter((p) => p.id !== me.id));
     this.takeOverBots(this.online);
-    this.placeCar(new CarSimulation(this.path, gridPlace(me.slot)));
+    this.placeCar(new CarSimulation(this.path, gridPlace(me.slot), room.drift ? driftCar : undefined));
     this.hud.setLaps(room.laps);
     this.hud.setItems(this.online.items?.held ?? null);
     this.setScreen('racing');
@@ -502,13 +511,15 @@ export class Game {
     const players = room.players.filter((p) => p.bot && p.racing);
     if (this.bots) return this.bots.keep(new Set(players.map((p) => p.id)));
     if (players.length === 0) return;
-    this.bots = new RaceBots(this.path, room.laps, room.bots.level, room.items, {
-      onItem: (id, event) => {
-        this.room?.send({ t: 'item', e: event, bot: id });
-        this.onItemEvent(id, event);
-      },
-      onFinish: (id) => this.room?.send({ t: 'finish', time: this.raceTime(online), bot: id }),
-    });
+    this.bots = room.drift
+      ? new DriftContest(this.path, room.laps, room.bots.level, ({ id, score }) => this.room?.send({ t: 'finish', time: this.raceTime(online), score: score.total, bot: id }))
+      : new RaceBots(this.path, room.laps, room.bots.level, room.items, {
+        onItem: (id, event) => {
+          this.room?.send({ t: 'item', e: event, bot: id });
+          this.onItemEvent(id, event);
+        },
+        onFinish: (id) => this.room?.send({ t: 'finish', time: this.raceTime(online), bot: id }),
+      });
     for (const p of players) if (p.finish === null) this.bots.add(p.id, p.slot, this.stateOf(p.id));
   }
 
@@ -518,7 +529,7 @@ export class Game {
     return state ? { ...state, clock: this.sim.clock } : undefined;
   }
 
-  private stepBots(online: OnlineRace, bots: RaceBots, now: number): void {
+  private stepBots(online: OnlineRace, bots: HostedBots, now: number): void {
     const own = new Set(bots.bots.map((b) => b.id));
     const humans = this.opponents.solid(now, own);
     if (!online.finished) humans.push(this.sim.car);
@@ -526,16 +537,17 @@ export class Game {
   }
 
   /** Shares the bots with the other players, and with our own list of opponents. */
-  private sendBots(online: OnlineRace, bots: RaceBots): void {
+  private sendBots(online: OnlineRace, bots: HostedBots): void {
     const now = performance.now();
-    const states = bots.bots.map(({ id, sim, controls, progress }): [string, number[]] => [id, packSnapshot({
-      time: now, car: sim.shared, offRoad: sim.offRoad, damage: sim.damage, progress, controls: { braking: controls.brake > 0, handbrake: false },
+    const states = bots.bots.map(({ id, sim, controls, progress, score }): [string, number[]] => [id, packSnapshot({
+      time: now, car: sim.shared, offRoad: sim.offRoad, damage: sim.damage, progress, score: score?.total, controls: { braking: controls.brake > 0, handbrake: controls.handbrake },
     })]);
     for (const [id, packed] of states) this.opponents.receive(id, packed, now);
     this.room?.send({ t: 'botStates', s: states });
 
     // Nobody should have to wait for bots: once all players are in, the rest get the time they were heading for
     if (online.room.players.some((p) => p.racing && !p.bot && p.finish === null)) return;
+    if (bots.finishRest) return bots.finishRest();
     const time = this.raceTime(online);
     for (const bot of bots.bots) {
       if (bot.finished) continue;
@@ -553,7 +565,7 @@ export class Game {
   private finishOnlineRace(online: OnlineRace): void {
     online.finished = true;
     this.hud.setWarning('');
-    this.room?.send({ t: 'finish', time: this.raceTime(online) });
+    this.room?.send({ t: 'finish', time: this.raceTime(online), score: this.drift?.total });
     this.setScreen('lobby');
   }
 
@@ -590,7 +602,7 @@ export class Game {
     if (online.sendIn <= 0) {
       online.sendIn = SEND_INTERVAL;
       const s = packSnapshot({
-        time: performance.now(), car: sim.shared, offRoad: sim.offRoad, damage: sim.damage, progress: this.race.progress,
+        time: performance.now(), car: sim.shared, offRoad: sim.offRoad, damage: sim.damage, progress: this.race.progress, score: this.drift?.total,
         controls: { braking: controls.brake > 0, handbrake: controls.handbrake },
       });
       this.room?.send({ t: 'state', s });
@@ -602,10 +614,13 @@ export class Game {
     online.standingsIn -= dt;
     if (online.standingsIn > 0) return;
     online.standingsIn = STANDINGS_INTERVAL;
-    const mine = { player: online.me, progress: this.race.progress };
-    const order = rank([mine, ...rivals].map((r) => ({ ...r, finish: r.player.finish })));
+    const { drift } = this;
+    const entries = [{ player: online.me, progress: this.race.progress, score: drift?.total ?? 0 }, ...rivals];
+    const order = drift ? rankByScore(entries) : rank(entries.map((r) => ({ ...r, finish: r.player.finish })));
     online.order = order.map((o) => o.player);
-    this.hud.setStandings(order.map(({ player }) => ({ name: player.name, color: toCss(paintOf(player)), me: player.id === online.me.id })));
+    this.hud.setStandings(order.map(({ player, score }) => ({
+      name: player.name, color: toCss(paintOf(player)), me: player.id === online.me.id, points: drift ? score : undefined,
+    })));
   }
 
   // Items
@@ -659,7 +674,7 @@ export class Game {
 
   private shareItem(online: OnlineRace, e: ItemEvent): void {
     this.room?.send({ t: 'item', e });
-    this.bots?.receive(e, online.me.id);
+    this.bots?.receive?.(e, online.me.id);
   }
 
   private onItemEvent(from: string, event: ItemEvent): void {
@@ -821,8 +836,8 @@ export class Game {
         // Back on the road: do not slide there from the water
         if (under && this.sim.sunkFor === 0) this.returnToRoad();
         for (const e of this.race.update(STEP, this.sim.projection.distance)) this.onRaceEvent(e);
-        if (this.drift && this.race.running) this.onDrift(this.drift.step(STEP, this.sim.car, this.race.progress, this.sim.canDrift, this.sim.railImpact));
-        this.contest?.step(this.sim.car);
+        if (this.drift && this.race.running && !online?.finished) this.onDrift(this.drift.step(STEP, this.sim.car, this.race.progress, this.sim.canDrift, this.sim.railImpact));
+        if (this.race.running) this.contest?.step(STEP, [this.sim.car]);
         if (online && this.race.running) {
           this.stepItems(online);
           if (this.bots) this.stepBots(online, this.bots, now);
@@ -901,6 +916,7 @@ export class Game {
     this.hud.notice(`${isBest ? 'New best score' : `Lap ${lap}`}: ${formatPoints(score)}`, isBest ? 'faster' : '', 4500);
     if (isBest) saveBestDrift(this.path.config.id, score);
     if (this.contest && lap >= this.contest.laps) this.finishContest(this.contest, drift);
+    if (this.online && lap >= this.online.room.laps) this.finishOnlineRace(this.online);
   }
 
   private onStunt(e: StuntEvent): void {

@@ -79,14 +79,14 @@ export class Opponents {
   }
 
   /** Everything needed to go on driving this car here. */
-  handOver(id: string, now: number): { car: CarState; damage: Damage; progress: number } | null {
+  handOver(id: string, now: number): { car: CarState; damage: Damage; progress: number; score: number } | null {
     const car = this.cars.get(id);
-    return car?.remote.latest ? { car: { ...car.remote.sample(now) }, damage: car.damage, progress: car.remote.latest.progress } : null;
+    return car?.remote.latest ? { car: { ...car.remote.sample(now) }, damage: car.damage, progress: car.remote.latest.progress, score: car.remote.latest.score ?? 0 } : null;
   }
 
-  list(): { player: PlayerInfo; progress: number; x: number; z: number }[] {
+  list(): { player: PlayerInfo; progress: number; score: number; x: number; z: number }[] {
     return [...this.cars.values()].map(({ player, remote, shown }) => ({
-      player, x: shown.x, z: shown.z, progress: remote.latest?.progress ?? -gridPlace(player.slot).behind,
+      player, x: shown.x, z: shown.z, progress: remote.latest?.progress ?? -gridPlace(player.slot).behind, score: player.score ?? remote.latest?.score ?? 0,
     }));
   }
 }

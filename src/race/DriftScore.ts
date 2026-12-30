@@ -11,7 +11,7 @@ export class DriftScore {
   /** Points banked in this lap. */
   lapScore = 0;
   lastLap: number | null = null;
-  private finishedLaps = 0;
+  private finishedLaps: number;
   /** Points of the current chain, before the multiplier. */
   private base = 0;
   /** Seconds left to start the next drift of the chain. */
@@ -19,7 +19,9 @@ export class DriftScore {
   /** Furthest place reached, as distance from the start line. */
   private furthest: number;
 
-  constructor(progress: number, public best: number | null) {
+  /** `banked` are points from before, when another player's game takes over a bot. */
+  constructor(progress: number, public best: number | null, banked = 0) {
+    this.finishedLaps = banked;
     this.furthest = progress;
   }
 

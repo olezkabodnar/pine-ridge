@@ -9,8 +9,8 @@ export const MODES: readonly { id: Mode; name: string }[] = [
   { id: 'soccer', name: 'Car Soccer' },
 ];
 
-/** These have no online version. */
-export const isSoloMode = (mode: Mode) => mode === 'trial' || mode === 'drift';
+/** What a room is set to. */
+export const modeOf = (room: { trackId: string; drift: boolean }): Mode => (room.trackId === ARENA_ID ? 'soccer' : room.drift ? 'drift' : 'race');
 
 const KEY = 'mode';
 

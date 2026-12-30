@@ -31,7 +31,7 @@ On Volcano Bay, the blue arrows speed the car up. Keep your speed in the loop: t
 
 ## Main menu
 
-Choose what to play at the top: **Time trial** (alone, against the clock), **Drift** (for points, alone or against bots), **Race** (against bots and friends) or **Car Soccer**. The cars of everyone in your party stand on the starting grid behind the menu. **Garage** changes your car, and **Settings** has the graphics, the sound and the keys.
+Choose what to play at the top: **Time trial** (alone, against the clock), **Drift** (for points, against bots and friends, or alone), **Race** (against bots and friends) or **Car Soccer**. The cars of everyone in your party stand on the starting grid behind the menu. **Garage** changes your car, and **Settings** has the graphics, the sound and the keys.
 
 **Invite friends** in the party panel opens a room. Send the link, or the 4-letter code. The panel shows who is there and has a chat, which also works from the pause menu (Esc) during a race. The code is in `src/ui/Hub.ts`, `src/ui/Chat.ts` and `src/core/PartyLineUp.ts`.
 
@@ -44,6 +44,8 @@ Slide around any map for points. Turn in, tap Space, and keep the throttle down:
 - The points are banked when the chain ends or you finish the lap. Hitting a rail, a lava bomb or the water loses the chain.
 
 With bots, a run is 3 laps and the driver with the most points wins, not the fastest one. Choose how many bots there are and how good they are in the menu. When you finish, the bots still driving finish their laps at once. Bumping into another car does not lose the chain. With bots off, you can drive as many laps as you like.
+
+In a room, the host can choose Drift for everyone. There are no item boxes, and places give championship points as in a race. Once the first car finishes, the others have 2 minutes; after that, the points they have banked count.
 
 The best lap score is saved for each map. The bots are in `src/race/DriftContest.ts` and `src/race/DriftDriver.ts`, and their skill is in `src/config/bots.ts`. The scoring is in `src/race/DriftScore.ts`, and all values are in `src/config/drift.ts`.
 

@@ -20,6 +20,8 @@ export interface PlayerInfo {
   racing: boolean;
   /** Total race time in seconds, once finished. */
   finish: number | null;
+  /** Drift points of the whole run, once finished or out of time. Null in other modes. */
+  score: number | null;
   /** Used in the arena only. */
   team: Team;
   goals: number;
@@ -41,6 +43,8 @@ export interface RoomInfo {
   cup: { rounds: number; played: number };
   /** Bots the host asked for. There are fewer while real players need the seats. */
   bots: { count: number; level: BotLevel };
+  /** Points for drifting decide, not the time. There are no item boxes then. */
+  drift: boolean;
   /** Whether item boxes are on. */
   items: boolean;
   players: PlayerInfo[];
@@ -74,8 +78,10 @@ export type ClientMessage =
   | { t: 'track'; id: string }
   /** The host turns item boxes on or off. */
   | { t: 'items'; on: boolean }
-  /** The host sets `bot` to speak for one of the bots. */
-  | { t: 'finish'; time: number; bot?: string }
+  /** The host picks between a drift contest and a race. */
+  | { t: 'drift'; on: boolean }
+  /** `score` is for drift contests. The host sets `bot` to speak for one of the bots. */
+  | { t: 'finish'; time: number; score?: number; bot?: string }
   | { t: 'item'; e: ItemEvent; bot?: string }
   | { t: 'bots'; count: number; level: BotLevel }
   /** Where the bots are. Only from the host. */
@@ -114,18 +120,27 @@ export interface Snapshot {
   damage: Damage;
   /** Metres driven since the start line. */
   progress: number;
+  /** Drift points so far. */
+  score?: number;
 }
 
-const LENGTH = 18;
+const LENGTH = 19;
+/** Place of the drift points in a packed snapshot. */
+const SCORE = LENGTH - 1;
+export const MAX_SCORE = 10_000_000;
+export const isScore = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SCORE;
+/** Drift points in a packed snapshot, or 0 if they make no sense. */
+export const scoreOf = (packed: number[]) => (isScore(packed[SCORE]) ? packed[SCORE] : 0);
+
 const round = (v: number, digits: number) => Number(v.toFixed(digits));
 
 /** Snapshots are sent many times a second, so they travel as a short list of numbers. */
-export function packSnapshot({ time, car, controls, offRoad, damage, progress }: Snapshot): number[] {
+export function packSnapshot({ time, car, controls, offRoad, damage, progress, score = 0 }: Snapshot): number[] {
   const flags = (car.nitroActive ? 1 : 0) | (controls.braking ? 2 : 0) | (controls.handbrake ? 4 : 0) | (offRoad ? 8 : 0) | (car.shield > 0 ? 16 : 0) | (car.stun > 0 ? 32 : 0) | (car.emp > 0 ? 64 : 0) | (car.ghost > 0 ? 128 : 0) | (car.flip > 0 ? 256 : 0) | (car.air ? 512 : 0);
   return [
     Math.round(time), round(car.x, 2), round(car.z, 2), round(car.heading, 3), round(car.vx, 2), round(car.vz, 2),
     round(car.yawRate, 3), round(car.steer, 2), flags,
-    round(damage.front, 2), round(damage.rear, 2), round(damage.left, 2), round(damage.right, 2), round(progress, 1), round(car.y, 2), round(car.vy, 2), round(car.upX, 3), round(car.upZ, 3),
+    round(damage.front, 2), round(damage.rear, 2), round(damage.left, 2), round(damage.right, 2), round(progress, 1), round(car.y, 2), round(car.vy, 2), round(car.upX, 3), round(car.upZ, 3), score,
   ];
 }
 
@@ -160,7 +175,7 @@ export function isBallEvent(value: unknown): value is BallEvent {
 }
 
 export function unpackSnapshot(s: number[]): Snapshot {
-  const [time, x, z, heading, vx, vz, yawRate, steer, flags, front, rear, left, right, progress, y, vy, upX, upZ] = s;
+  const [time, x, z, heading, vx, vz, yawRate, steer, flags, front, rear, left, right, progress, y, vy, upX, upZ, score] = s;
   return {
     time,
     car: { x, z, heading, vx, vz, yawRate, steer, nitroActive: (flags & 1) > 0, shield: flags & 16 ? 1 : 0, stun: flags & 32 ? 1 : 0, emp: flags & 64 ? 1 : 0, ghost: flags & 128 ? 1 : 0, y, vy, upX, upY: Math.sqrt(Math.max(0, 1 - upX * upX - upZ * upZ)), upZ, air: (flags & 512) > 0, flip: flags & 256 ? 1 : 0 },
@@ -168,5 +183,6 @@ export function unpackSnapshot(s: number[]): Snapshot {
     offRoad: (flags & 8) > 0,
     damage: { front, rear, left, right },
     progress,
+    score,
   };
 }

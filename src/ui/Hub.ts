@@ -7,8 +7,8 @@ import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS, toCss } from '../config/player
 import { findTrack, TRACKS } from '../config/track';
 import type { PlayerInfo, RoomInfo } from '../net/protocol';
 import { leaders } from '../race/cup';
-import { isSoloMode, MODES, type Mode } from '../race/modeChoice';
-import { ordinal, rank } from '../race/standings';
+import { modeOf, MODES, type Mode } from '../race/modeChoice';
+import { ordinal, rank, rankByScore } from '../race/standings';
 import { Chat } from './Chat';
 import { formatPoints, formatTime } from './format';
 import { GraphicsPicker } from './GraphicsPicker';
@@ -235,8 +235,8 @@ export class Hub {
     for (const button of this.modes) {
       const id = button.dataset.modeId as Mode;
       button.setAttribute('aria-pressed', String(id === mode));
-      button.disabled = !canChange || (party !== null && isSoloMode(id));
-      button.title = party && isSoloMode(id) ? 'You drive this mode alone. Leave the room first.' : '';
+      button.disabled = !canChange || (party !== null && id === 'trial');
+      button.title = party && id === 'trial' ? 'You drive the time trial alone. Leave the room first.' : '';
     }
     el.raceKeys.hidden = soccer;
     el.soccerKeys.hidden = !soccer;
@@ -251,7 +251,7 @@ export class Hub {
     (el.items as HTMLSelectElement).value = setup.items ? 'on' : 'off';
     el.levelLabel.hidden = setup.bots === 0;
     el.itemsLabel.hidden = soccer || mode === 'drift';
-    el.cupLabel.hidden = mode === 'drift';
+    el.cupLabel.hidden = mode === 'drift' && !party;
 
     if (party) this.describeRoom(party.room, party.me);
     else this.describeSolo(state);
@@ -265,9 +265,9 @@ export class Hub {
     const host = room?.players.find((p) => p.id === room.hostId)?.name ?? 'the host';
     start.disabled = !canChange;
     if (joining) start.textContent = 'Connecting';
-    else if (busy) start.textContent = soccer ? 'Match is on' : 'Race is on';
+    else if (busy) start.textContent = soccer ? 'Match is on' : mode === 'drift' ? 'Drift is on' : 'Race is on';
     else if (!isHost) start.textContent = `Waiting for ${host}`;
-    else if (room?.phase === 'results') start.textContent = soccer ? 'Play again' : 'Race again';
+    else if (room?.phase === 'results') start.textContent = soccer ? 'Play again' : mode === 'drift' ? 'Drift again' : 'Race again';
     else start.textContent = soccer ? 'Kick off' : mode === 'race' ? 'Start race' : mode === 'drift' ? (state.driftResults ? 'Drift again' : 'Start drifting') : 'Start driving';
     if (!party && !joining) {
       const key = document.createElement('kbd');
@@ -308,9 +308,13 @@ export class Hub {
     const isHost = room.hostId === me.id;
     const soccer = room.trackId === ARENA_ID;
     const place = soccer ? ARENA_NAME : (findTrack(room.trackId)?.name ?? 'Unknown map');
-    const racers = rank(room.players.filter((p) => p.racing).map((player) => ({ player, finish: player.finish, progress: 0 })));
+    const drift = modeOf(room) === 'drift';
+    const racing = room.players.filter((p) => p.racing);
     // The host may already have picked the next map, so results go by what was played
     const wasSoccer = room.phase === 'lobby' ? soccer : room.match !== null;
+    const wasDrift = room.phase === 'racing' ? drift : racing.some((p) => p.score !== null);
+    const racers = wasDrift ? rankByScore(racing) : rank(racing.map((player) => ({ player, finish: player.finish, progress: 0 }))).map((r) => r.player);
+    const myPlace = ordinal(racers.findIndex((p) => p.id === me.id) + 1);
     const cupOver = cup.rounds > 0 && cup.played >= cup.rounds && room.phase !== 'racing';
     const winners = cupOver ? leaders(room.players) : [];
 
@@ -318,10 +322,13 @@ export class Hub {
     if (wasSoccer && room.phase === 'results' && room.match) {
       const [a, b] = room.match.score;
       title = a === b ? `Draw ${a}-${b}` : `${TEAMS[a > b ? 0 : 1].name} wins ${Math.max(a, b)}-${Math.min(a, b)}`;
-    } else if (!wasSoccer && me.finish !== null) title = `You finished ${ordinal(racers.findIndex((r) => r.player.id === me.id) + 1)}`;
-    const next = `${room.phase === 'results' ? `Next: ${place}, ` : ''}${soccer ? '3 minutes' : `${room.laps} laps${room.items ? ' with item boxes' : ''}`}`;
+    } else if (wasDrift && me.score !== null) {
+      // Somebody still driving may score more
+      title = room.phase === 'racing' ? `You scored ${formatPoints(me.score)}` : `You finished ${myPlace}`;
+    } else if (!wasSoccer && me.finish !== null) title = `You finished ${myPlace}`;
+    const next = `${room.phase === 'results' ? `Next: ${place}, ` : ''}${soccer ? '3 minutes' : `${room.laps} laps${drift ? ' of drifting, and the most points win' : room.items ? ' with item boxes' : ''}`}`;
     let status = room.phase === 'racing'
-      ? me.racing ? 'Waiting for the others to finish.' : `A ${soccer ? 'match' : 'race'} is on. You are in the next one.`
+      ? me.racing ? 'Waiting for the others to finish.' : `A ${soccer ? 'match' : drift ? 'drift contest' : 'race'} is on. You are in the next one.`
       : isHost ? `${next}. Start when everyone is in.` : `${next}. The host starts.`;
     if (winners.length > 0) {
       if (title !== place) status = `${title}. ${status}`;
@@ -341,9 +348,10 @@ export class Hub {
     // Places only make sense for a race
     el.results.classList.toggle('teams', wasSoccer && !cupOver);
     const byTeam = room.players.filter((p) => p.racing).sort((a, b) => a.team - b.team || b.goals - a.goals);
-    const order = cupOver ? [...room.players].sort((a, b) => b.points - a.points) : wasSoccer ? byTeam : racers.map((r) => r.player);
+    const order = cupOver ? [...room.players].sort((a, b) => b.points - a.points) : wasSoccer ? byTeam : racers;
     el.results.replaceChildren(...order.map((p) => {
       const detail = !p.racing ? '' : wasSoccer ? `${p.goals} ${p.goals === 1 ? 'goal' : 'goals'}`
+        : wasDrift ? (p.score !== null ? formatPoints(p.score) : 'Drifting')
         : p.finish !== null ? formatTime(p.finish) : room.phase === 'racing' ? 'Racing' : 'Did not finish';
       const row = driver(p.name, wasSoccer ? TEAMS[p.team].css : toCss(paintOf(p)), detail);
       row.classList.toggle('me', p.id === me.id);

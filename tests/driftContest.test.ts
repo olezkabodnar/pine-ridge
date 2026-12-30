@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOT_LEVELS, type BotLevel } from '../src/config/bots';
 import { TRACKS, type TrackConfig } from '../src/config/track';
 import { DriftContest } from '../src/race/DriftContest';
+import { STEP } from '../src/race/Simulation';
 import { TrackPath } from '../src/tracks/TrackPath';
 
 function seeded(seed: number) {
@@ -12,7 +13,8 @@ function seeded(seed: number) {
 }
 
 function contest(track: TrackConfig, level: BotLevel, count: number, seed = 7) {
-  const result = new DriftContest(new TrackPath(track), 3, count, level, seeded(seed));
+  const result = new DriftContest(new TrackPath(track), 3, level, () => {}, seeded(seed));
+  for (let i = 0; i < count; i++) result.add(`b${i}`, i + 1);
   const from = performance.now();
   result.finishRest();
   return { bots: result.bots, took: performance.now() - from };
@@ -35,5 +37,29 @@ describe('drift bots', { timeout: 30_000 }, () => {
     const { bots, took } = contest(track, 'normal', 7);
     console.log(track.name, bots.map((b) => b.score.total).join(' '), `${took.toFixed(0)} ms`);
     expect(bots.every((b) => b.finished && b.score.total > 0)).toBe(true);
+  });
+
+  it('go on from where another game left them', () => {
+    const path = new TrackPath(TRACKS[1]);
+    const first = new DriftContest(path, 3, 'normal', () => {}, seeded(7));
+    first.add('b0', 1);
+    const [old] = first.bots;
+    while (old.progress < path.length * 1.5) first.step(STEP, []);
+    const banked = old.score.total;
+    expect(banked).toBeGreaterThan(0);
+
+    const finished: string[] = [];
+    const next = new DriftContest(path, 3, 'normal', (b) => finished.push(b.id), seeded(7));
+    next.add('b0', 1, { car: { ...old.sim.car }, damage: old.sim.damage, progress: old.progress, clock: old.sim.clock, score: banked });
+    const [bot] = next.bots;
+    expect(bot.score.total).toBe(banked);
+    next.step(STEP, []);
+    expect(bot.progress - old.progress).toBeLessThan(1);
+    next.finishRest();
+    expect(finished).toEqual(['b0']);
+    // Exactly the laps that were left
+    expect(bot.progress).toBeGreaterThanOrEqual(path.length * 3);
+    expect(bot.progress).toBeLessThan(path.length * 3 + 2);
+    expect(bot.score.total).toBeGreaterThan(banked);
   });
 });
