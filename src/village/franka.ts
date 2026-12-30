@@ -73,7 +73,9 @@ const MAROON = 0x5e2a30;
 export const FRANKA_FENCES: CentreFence[] = [
   // The yard: blue along the road and grey inside, and grey all around
   { style: 'sheet', color: 0x2453a6, back: 0x9fabab, height: 1.85, points: line(onFranka, [15.2, 10], [33.4, 9.9]) },
-  { style: 'sheet', color: 0x2f74d0, height: 2, points: line(onFranka, [37.8, 9.6], [33.4, 9.9]) },
+  // The gate stands open, so that cars can drive in
+  { style: 'sheet', color: 0x2f74d0, height: 2, points: line(onFranka, [37.8, 9.6], [38.5, 11.7]) },
+  { style: 'sheet', color: 0x2f74d0, height: 2, points: line(onFranka, [33.4, 9.9], [32.4, 11.9]) },
   { style: 'sheet', color: 0x2453a6, back: 0x9fabab, height: 1.85, points: line(onFranka, [37.8, 9.6], [41, 12.3]) },
   { style: 'sheet', color: 0xa9b8ba, height: 1.8, points: line(onFranka, [15.2, 10], [13.4, 15.4], [6.5, 30.9]) },
   { style: 'sheet', color: 0x9fabab, height: 1.8, points: line(onFranka, [39.9, 22.6], [21.1, 56.5], [18.5, 55.6]) },

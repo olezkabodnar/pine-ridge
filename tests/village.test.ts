@@ -74,6 +74,18 @@ describe('Ivana Franka Street', () => {
     expect(near).toEqual([]);
   });
 
+  it('lets a car in through the open gate and out again', () => {
+    const drive = new VillageDrive(map);
+    const [x, z] = onFranka(36.4, 3);
+    const [tx, tz] = onFranka(31.6, 22);
+    Object.assign(drive.car, { x, z, heading: Math.atan2(tx - x, tz - z), vx: 0, vz: 0 });
+    const out = () => (drive.car.x - 845.9) * 0.889 - (drive.car.z - 1703.3) * 0.457;
+    for (let i = 0; i < 6 / STEP && out() < 17; i++) drive.step({ ...go, throttle: 0.5 });
+    expect(out()).toBeGreaterThan(17);
+    for (let i = 0; i < 12 / STEP && out() > 5; i++) drive.step({ ...noControls(), brake: 1 });
+    expect(out()).toBeLessThan(5);
+  });
+
   it('stops a car at the blue fence', () => {
     const drive = new VillageDrive(map);
     const [x, z] = onFranka(26, 6.5);
