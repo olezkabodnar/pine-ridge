@@ -1,6 +1,6 @@
 # Pine Ridge
 
-A low-poly arcade racer for desktop browsers, with a solo time trial and online races for up to 8 players. Built with [three.js](https://threejs.org/) and TypeScript.
+A low-poly arcade racer for desktop browsers, with a solo time trial, a drift mode and online races for up to 8 players. Built with [three.js](https://threejs.org/) and TypeScript.
 
 ## Run it
 
@@ -31,9 +31,21 @@ On Volcano Bay, the blue arrows speed the car up. Keep your speed in the loop: t
 
 ## Main menu
 
-Choose what to play at the top: **Time trial** (alone, against the clock), **Race** (against bots and friends) or **Car Soccer**. The cars of everyone in your party stand on the starting grid behind the menu. **Garage** changes your car, and **Settings** has the graphics, the sound and the keys.
+Choose what to play at the top: **Time trial** (alone, against the clock), **Drift** (for points, alone or against bots), **Race** (against bots and friends) or **Car Soccer**. The cars of everyone in your party stand on the starting grid behind the menu. **Garage** changes your car, and **Settings** has the graphics, the sound and the keys.
 
 **Invite friends** in the party panel opens a room. Send the link, or the 4-letter code. The panel shows who is there and has a chat, which also works from the pause menu (Esc) during a race. The code is in `src/ui/Hub.ts`, `src/ui/Chat.ts` and `src/core/PartyLineUp.ts`.
+
+## Drift
+
+Slide around any map for points. Turn in, tap Space, and keep the throttle down: the car goes on sliding without the handbrake. Steer the other way or lift off to straighten it.
+
+- Wider angles give more points per metre. Only new road counts, so circles on the spot give nothing.
+- Drifts within 1.2 seconds of each other form a chain. The longer the chain, the higher its multiplier, up to ×5.
+- The points are banked when the chain ends or you finish the lap. Hitting a rail, a lava bomb or the water loses the chain.
+
+With bots, a run is 3 laps and the driver with the most points wins, not the fastest one. Choose how many bots there are and how good they are in the menu. When you finish, the bots still driving finish their laps at once. Bumping into another car does not lose the chain. With bots off, you can drive as many laps as you like.
+
+The best lap score is saved for each map. The bots are in `src/race/DriftContest.ts` and `src/race/DriftDriver.ts`, and their skill is in `src/config/bots.ts`. The scoring is in `src/race/DriftScore.ts`, and all values are in `src/config/drift.ts`.
 
 ## Car Soccer
 
@@ -57,7 +69,7 @@ The code is in `src/arena/`, and all values are in `src/config/arena.ts`. Each p
 | Space | Handbrake |
 | Shift or N | Nitro. Refills slowly, or quickly while drifting |
 | E, Q | Use the item in that slot (online races) |
-| R | Restart (time trial) |
+| R | Restart (time trial and drift) |
 | Esc or P | Pause |
 | M | Sound on or off |
 

@@ -1,5 +1,5 @@
 import type { CarConfig } from '../config/car';
-import { approach, clamp, damp } from '../core/math';
+import { approach, clamp, damp, lerp } from '../core/math';
 import { forwardOf, rightOf } from './tilt';
 
 /** What a driver asks the car to do. Keyboard and, later, network players both produce this. */
@@ -71,6 +71,13 @@ function updateNitro(s: CarState, c: Controls, cfg: CarConfig, offRoad: boolean,
   }
 }
 
+/** In drift mode, a slide goes on while the throttle is held. */
+function isHoldingSlide(s: CarState, c: Controls, { slide }: CarConfig, offRoad: boolean): boolean {
+  if (!slide || offRoad || c.throttle === 0 || c.brake > 0) return false;
+  const { forward, right } = localVelocity(s);
+  return forward > slide.minSpeed && Math.atan2(Math.abs(right), forward) > slide.holdAngle;
+}
+
 /** Advances the car by one fixed step. */
 export function stepCar(s: CarState, c: Controls, cfg: CarConfig, offRoad: boolean, dt: number): void {
   s.shield = Math.max(0, s.shield - dt);
@@ -91,7 +98,9 @@ export function stepCar(s: CarState, c: Controls, cfg: CarConfig, offRoad: boole
   const geometricYaw = (absSpeed * Math.tan(cfg.maxSteerAngle)) / cfg.wheelBase;
   const gripYaw = cfg.maxLateralAccel / Math.max(absSpeed, 1);
   let targetYaw = -s.steer * Math.min(geometricYaw, gripYaw) * Math.sign(speedNow);
+  const slide = isHoldingSlide(s, c, cfg, offRoad) ? cfg.slide : null;
   if (c.handbrake) targetYaw *= cfg.handbrakeYawBoost;
+  else if (slide) targetYaw *= slide.yawBoost;
   if (offRoad) targetYaw *= 0.8;
   s.yawRate += (targetYaw - s.yawRate) * damp(cfg.yawResponse, dt);
   s.heading += s.yawRate * dt;
@@ -116,11 +125,17 @@ export function stepCar(s: CarState, c: Controls, cfg: CarConfig, offRoad: boole
   if (offRoad) forward *= Math.exp(-cfg.offRoadDrag * dt);
 
   // Sideways grip
-  const targetGrip = (c.handbrake ? cfg.handbrakeGrip : cfg.grip) * (offRoad ? cfg.offRoadGripFactor : 1) * (stunned ? cfg.stunGripFactor : 1);
+  const targetGrip = (c.handbrake || slide ? cfg.handbrakeGrip : cfg.grip) * (offRoad ? cfg.offRoadGripFactor : 1) * (stunned ? cfg.stunGripFactor : 1);
   s.grip = approach(s.grip, targetGrip, (targetGrip < s.grip ? cfg.gripLossRate : cfg.gripRecoveryRate) * dt);
   const slip = Math.atan2(Math.abs(right), Math.abs(forward));
   const slideLimit = Math.max(0, slip - cfg.maxSlipAngle) * 25;
+  const speedBefore = Math.hypot(forward, right);
   right *= Math.exp(-(s.grip + slideLimit) * dt);
+  if (slide) {
+    // The tyres mostly turn the car's path instead of slowing it down
+    const speed = lerp(Math.hypot(forward, right), speedBefore, slide.speedKept);
+    forward = Math.sqrt(speed * speed - right * right);
+  }
 
   const sin = Math.sin(s.heading);
   const cos = Math.cos(s.heading);

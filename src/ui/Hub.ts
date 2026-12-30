@@ -7,10 +7,10 @@ import { MAX_NAME_LENGTH, MAX_PLAYERS, RACE_LAPS, toCss } from '../config/player
 import { findTrack, TRACKS } from '../config/track';
 import type { PlayerInfo, RoomInfo } from '../net/protocol';
 import { leaders } from '../race/cup';
-import { MODES, type Mode } from '../race/modeChoice';
+import { isSoloMode, MODES, type Mode } from '../race/modeChoice';
 import { ordinal, rank } from '../race/standings';
 import { Chat } from './Chat';
-import { formatTime } from './format';
+import { formatPoints, formatTime } from './format';
 import { GraphicsPicker } from './GraphicsPicker';
 import { TrackPicker } from './TrackPicker';
 
@@ -24,10 +24,20 @@ export interface RaceSetup {
   items: boolean;
 }
 
+export interface DriftResult {
+  name: string;
+  color: string;
+  me: boolean;
+  points: number;
+}
+
 export interface HubState {
   mode: Mode;
   trackId: string;
   best: number | undefined;
+  bestDrift: number | null;
+  /** Best first, right after a drift contest. */
+  driftResults: DriftResult[] | null;
   /** Used until there is a room, which then has its own settings. */
   setup: RaceSetup;
   joining: boolean;
@@ -80,7 +90,7 @@ const template = `
       <div class="setup" data-id="setup">
         <label data-id="botsLabel">Bots <select data-id="bots">${Array.from({ length: MAX_BOTS + 1 }, (_, n) => option(n, n ? String(n) : 'Off')).join('')}</select></label>
         <label data-id="levelLabel">Bot skill <select data-id="level">${BOT_LEVELS.map((l) => option(l, l[0].toUpperCase() + l.slice(1))).join('')}</select></label>
-        <label>Championship <select data-id="cup">${CUP_LENGTHS.map((n) => option(n, n ? `${n} rounds` : 'Off')).join('')}</select></label>
+        <label data-id="cupLabel">Championship <select data-id="cup">${CUP_LENGTHS.map((n) => option(n, n ? `${n} rounds` : 'Off')).join('')}</select></label>
         <label data-id="itemsLabel">Item boxes <select data-id="items">${option('on', 'On')}${option('off', 'Off')}</select></label>
       </div>
     </main>
@@ -225,8 +235,8 @@ export class Hub {
     for (const button of this.modes) {
       const id = button.dataset.modeId as Mode;
       button.setAttribute('aria-pressed', String(id === mode));
-      button.disabled = !canChange || (party !== null && id === 'trial');
-      button.title = party && id === 'trial' ? 'You drive the time trial alone. Leave the room first.' : '';
+      button.disabled = !canChange || (party !== null && isSoloMode(id));
+      button.title = party && isSoloMode(id) ? 'You drive this mode alone. Leave the room first.' : '';
     }
     el.raceKeys.hidden = soccer;
     el.soccerKeys.hidden = !soccer;
@@ -234,13 +244,14 @@ export class Hub {
     this.picker.select(trackId, canChange);
 
     const setup: RaceSetup = room ? { bots: room.bots.count, level: room.bots.level, cup: room.cup.rounds, items: room.items } : state.setup;
-    el.setup.hidden = !canChange || (!party && mode !== 'race');
+    el.setup.hidden = !canChange || (!party && mode !== 'race' && mode !== 'drift');
     (el.bots as HTMLSelectElement).value = String(setup.bots);
     (el.level as HTMLSelectElement).value = setup.level;
     (el.cup as HTMLSelectElement).value = String(setup.cup);
     (el.items as HTMLSelectElement).value = setup.items ? 'on' : 'off';
     el.levelLabel.hidden = setup.bots === 0;
-    el.itemsLabel.hidden = soccer;
+    el.itemsLabel.hidden = soccer || mode === 'drift';
+    el.cupLabel.hidden = mode === 'drift';
 
     if (party) this.describeRoom(party.room, party.me);
     else this.describeSolo(state);
@@ -257,7 +268,7 @@ export class Hub {
     else if (busy) start.textContent = soccer ? 'Match is on' : 'Race is on';
     else if (!isHost) start.textContent = `Waiting for ${host}`;
     else if (room?.phase === 'results') start.textContent = soccer ? 'Play again' : 'Race again';
-    else start.textContent = soccer ? 'Kick off' : mode === 'race' ? 'Start race' : 'Start driving';
+    else start.textContent = soccer ? 'Kick off' : mode === 'race' ? 'Start race' : mode === 'drift' ? (state.driftResults ? 'Drift again' : 'Start drifting') : 'Start driving';
     if (!party && !joining) {
       const key = document.createElement('kbd');
       key.textContent = 'Enter';
@@ -265,14 +276,30 @@ export class Hub {
     }
   }
 
-  private describeSolo({ mode, trackId, best }: HubState): void {
+  private describeSolo(state: HubState): void {
+    const { mode, trackId, best, bestDrift, setup, driftResults } = state;
     const track = findTrack(trackId) ?? TRACKS[0];
+    this.el.cupInfo.hidden = true;
+    this.el.results.hidden = driftResults === null;
+    if (driftResults) return this.showDriftResults(driftResults, track.name, bestDrift);
     this.el.title.textContent = mode === 'soccer' ? ARENA_NAME : track.name;
     this.el.status.textContent =
       mode === 'soccer' ? 'Drive the ball into the orange goal. Alone, you play one bot for 3 minutes.'
       : mode === 'race' ? `${RACE_LAPS} laps against bots. Invite friends to race them too.`
+      : mode === 'drift' ? `${setup.bots > 0 ? `${RACE_LAPS} laps against bots, and the most points win. ` : ''}Tap the handbrake in a corner, then hold the slide with the throttle. ${bestDrift === null ? 'Hitting a rail loses the drift.' : `Your best lap is ${formatPoints(bestDrift)} points.`}`
       : best === undefined ? 'Set your first lap time. Slow down in the blue pit box to repair damage.' : `Your best lap is ${formatTime(best)}. Beat it.`;
-    this.el.cupInfo.hidden = this.el.results.hidden = true;
+  }
+
+  private showDriftResults(results: DriftResult[], place: string, best: number | null): void {
+    const { el } = this;
+    el.title.textContent = `You finished ${ordinal(results.findIndex((r) => r.me) + 1)}`;
+    el.status.textContent = `${place}, ${RACE_LAPS} laps.${best === null ? '' : ` Your best lap is ${formatPoints(best)} points.`}`;
+    el.results.classList.remove('teams');
+    el.results.replaceChildren(...results.map((r) => {
+      const row = driver(r.name, r.color, formatPoints(r.points));
+      row.classList.toggle('me', r.me);
+      return row;
+    }));
   }
 
   private describeRoom(room: RoomInfo, me: PlayerInfo): void {

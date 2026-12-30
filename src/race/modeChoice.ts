@@ -1,12 +1,16 @@
 import { ARENA_ID } from '../config/arena';
 import { loadTrackChoice } from './trackChoice';
 
-export type Mode = 'trial' | 'race' | 'soccer';
+export type Mode = 'trial' | 'drift' | 'race' | 'soccer';
 export const MODES: readonly { id: Mode; name: string }[] = [
   { id: 'trial', name: 'Time trial' },
+  { id: 'drift', name: 'Drift' },
   { id: 'race', name: 'Race' },
   { id: 'soccer', name: 'Car Soccer' },
 ];
+
+/** These have no online version. */
+export const isSoloMode = (mode: Mode) => mode === 'trial' || mode === 'drift';
 
 const KEY = 'mode';
 

@@ -1,3 +1,4 @@
+import type { Vector3 } from 'three';
 import type { ArenaControls } from '../arena/ArenaCar';
 import { ArenaMode } from '../arena/ArenaMode';
 import { GameAudio } from '../audio/GameAudio';
@@ -7,7 +8,8 @@ import { DEFAULT_CUP_LENGTH } from '../config/cup';
 import { ARENA_ID, TEAMS } from '../config/arena';
 import { loadLook, paintOf, sameLook, saveLook, type CarLook } from '../config/garage';
 import { loadGraphics, saveGraphics, type GraphicsPreset } from '../config/graphics';
-import { PLAYER_COLORS, toCss } from '../config/players';
+import { PLAYER_COLORS, RACE_LAPS, toCss } from '../config/players';
+import { driftCar } from '../config/drift';
 import { findTrack, TRACKS } from '../config/track';
 import { Keyboard, type Action } from '../input/Keyboard';
 import { itemConfig } from '../config/items';
@@ -20,16 +22,20 @@ import { localVelocity, noControls, type CarState, type Controls } from '../phys
 import { addImpact, isDamaged, noDamage, type Damage } from '../physics/damage';
 import { loadTrackChoice, saveTrackChoice } from '../race/trackChoice';
 import { loadMode, saveMode, type Mode } from '../race/modeChoice';
+import { loadBestDrift, saveBestDrift } from '../race/bestDriftStore';
 import { loadBestLap, saveBestLap } from '../race/bestLapStore';
+import { DriftContest } from '../race/DriftContest';
+import { DriftScore, type DriftEvent } from '../race/DriftScore';
 import { RaceBots, type BotState } from '../race/RaceBots';
 import { CarSimulation, gridPlace, STEP, type PitStatus, type StuntEvent } from '../race/Simulation';
 import { rank } from '../race/standings';
 import { COUNTDOWN, TimeTrial, type RaceEvent } from '../race/TimeTrial';
 import type { TrackPath } from '../tracks/TrackPath';
 import { World } from '../tracks/World';
+import { formatPoints } from '../ui/format';
 import { Hud, type Screen } from '../ui/Hud';
 import type { ShownLine } from '../ui/Chat';
-import { Hub, partyOrder, type RaceSetup } from '../ui/Hub';
+import { Hub, partyOrder, type DriftResult, type RaceSetup } from '../ui/Hub';
 import { CarRig } from '../vehicles/CarRig';
 import { gearbox } from '../vehicles/gearbox';
 import { GarageMenu } from '../ui/GarageMenu';
@@ -43,6 +49,9 @@ const SEND_INTERVAL = 1 / 20;
 const STANDINGS_INTERVAL = 0.25;
 
 const HIT_NAMES: Record<ItemHit['by'], string> = { oil: 'oil slick', rocket: 'rocket', mine: 'mine', emp: 'EMP', blast: 'explosion' };
+
+/** Smaller drifts are banked without a message. */
+const MIN_SHOWN_DRIFT = 200;
 
 /** An online race that this player is driving in. */
 interface OnlineRace {
@@ -60,6 +69,13 @@ interface OnlineRace {
 export class Game {
   sim: CarSimulation;
   race: TimeTrial;
+  /** Only in drift mode. */
+  drift: DriftScore | null = null;
+  /** The bots in drift mode, if there are any. */
+  contest: DriftContest | null = null;
+  /** Of the last drift contest, best first, until something else is chosen. */
+  private driftResults: DriftResult[] | null = null;
+  private standingsIn = 0;
   /** Where driving input comes from. */
   driver: () => Controls;
   arenaDriver: () => ArenaControls;
@@ -196,12 +212,70 @@ export class Game {
   }
 
   private beginSolo(): void {
+    this.driftResults = null;
     if (this.arena.active) this.arena.startSolo();
+    else if (this.isDrift) this.beginDrift(this.setup.bots);
     else this.placeCar(new CarSimulation(this.path));
     this.setScreen('racing');
   }
 
+  // Drift contest
+
+  private beginDrift(bots: number): void {
+    this.placeCar(new CarSimulation(this.path, bots > 0 ? gridPlace(0) : undefined, driftCar));
+    if (bots === 0) return;
+    this.contest = new DriftContest(this.path, RACE_LAPS, bots, this.setup.level);
+    for (const { slot, look, name } of this.contest.bots) {
+      const rig = this.rigFor(slot, look);
+      rig.setName(name);
+      rig.show();
+    }
+    this.standingsIn = 0;
+    this.hud.setLaps(this.contest.laps);
+    this.hud.setContest(true);
+  }
+
+  private endContest(): void {
+    if (!this.contest) return;
+    for (const { slot } of this.contest.bots) this.rigs[slot].hide();
+    this.contest = null;
+    this.hud.setLaps(null);
+    this.hud.setRivals([]);
+    this.hud.setContest(false);
+  }
+
+  private drawContest(contest: DriftContest, drift: DriftScore, eye: Vector3, dt: number): void {
+    for (const { slot, previous, sim, controls } of contest.bots) {
+      this.rigs[slot].update({
+        previous, current: sim.car, blend: this.accumulator / STEP, controls, damage: sim.damage, offRoad: sim.offRoad, trackIndex: sim.projection.index,
+      }, eye, dt);
+    }
+    this.hud.setRivals(contest.bots.map(({ sim, slot, look }) => ({ x: sim.car.x, z: sim.car.z, color: toCss(paintOf({ slot, look })) })));
+    this.standingsIn -= dt;
+    if (this.standingsIn > 0) return;
+    this.standingsIn = STANDINGS_INTERVAL;
+    this.hud.setStandings(this.rankDrifters(contest, drift));
+  }
+
+  /** Most points first. */
+  private rankDrifters(contest: DriftContest, drift: DriftScore): DriftResult[] {
+    const me = { name: this.hub.playerName, color: toCss(paintOf({ slot: this.slot, look: this.look })), me: true, points: drift.total };
+    const bots = contest.bots.map(({ name, slot, look, score }) => ({ name, color: toCss(paintOf({ slot, look })), me: false, points: score.total }));
+    return [me, ...bots].sort((a, b) => b.points - a.points);
+  }
+
+  private finishContest(contest: DriftContest, drift: DriftScore): void {
+    contest.finishRest();
+    this.driftResults = this.rankDrifters(contest, drift);
+    this.placeCar(new CarSimulation(this.path));
+    this.setScreen('title');
+  }
+
   // Main menu
+
+  private get isDrift(): boolean {
+    return this.mode === 'drift' && !this.party;
+  }
 
   /** The map to show when there is no room. */
   private get chosenTrack(): string {
@@ -210,6 +284,7 @@ export class Game {
 
   private pickMode(mode: Mode): void {
     this.mode = mode;
+    this.driftResults = null;
     saveMode(mode);
     if (this.party) this.room?.send({ t: 'track', id: this.chosenTrack });
     else this.setTrack(this.chosenTrack);
@@ -218,6 +293,7 @@ export class Game {
 
   private pickTrack(id: string): void {
     saveTrackChoice(id);
+    this.driftResults = null;
     if (this.party) this.room?.send({ t: 'track', id });
     else this.setTrack(id);
     this.refreshMenu();
@@ -272,7 +348,7 @@ export class Game {
     const inArena = this.arena.active;
     this.hub.show({
       mode: party ? (party.room.trackId === ARENA_ID ? 'soccer' : 'race') : this.mode,
-      trackId: id, best: loadBestLap(id, sectors)?.time, setup, joining: this.joining !== null, party,
+      trackId: id, best: loadBestLap(id, sectors)?.time, bestDrift: loadBestDrift(id), driftResults: this.driftResults, setup, joining: this.joining !== null, party,
     });
     if (this.isOnline) return;
     const paint = (p: Pick<PlayerInfo, 'slot' | 'look' | 'team'>) => (inArena ? TEAMS[p.team].color : paintOf(p));
@@ -285,10 +361,12 @@ export class Game {
 
   /** Resets everything for a new race with this car. */
   private placeCar(sim: CarSimulation): void {
+    this.endContest();
     this.sim = sim;
     sim.onStunt = (e) => this.onStunt(e);
     this.previous = { ...sim.car };
     this.race = this.createRace();
+    this.drift = this.isDrift ? new DriftScore(this.race.progress, loadBestDrift(this.path.config.id)) : null;
     this.accumulator = 0;
     this.rig.clear();
     this.hud.clearMessages();
@@ -323,6 +401,7 @@ export class Game {
   /** Without a code, this makes a new room. */
   private joinRoom(code: string | undefined, start: boolean): void {
     if (this.joining || this.party) return;
+    this.driftResults = null;
     this.joining = { create: code === undefined, start };
     this.hub.setProblem('');
     this.refreshMenu();
@@ -725,7 +804,7 @@ export class Game {
     const controls = this.readControls();
 
     if (running) {
-      const others = online && !online.finished ? this.opponents.solid(now) : [];
+      const others = online && !online.finished ? this.opponents.solid(now) : (this.contest?.solid ?? []);
       this.accumulator += dt;
       // Real time, so lava bombs land at the same moment for everyone
       if (online && this.race.running) {
@@ -737,10 +816,13 @@ export class Game {
         this.accumulator -= STEP;
         this.previous = { ...this.sim.car };
         const under = this.sim.sunkFor > 0;
-        if (this.race.running) this.onImpact(this.sim.step(controls, others));
+        const impact = this.race.running ? this.sim.step(controls, others) : 0;
+        this.onImpact(impact);
         // Back on the road: do not slide there from the water
         if (under && this.sim.sunkFor === 0) this.returnToRoad();
         for (const e of this.race.update(STEP, this.sim.projection.distance)) this.onRaceEvent(e);
+        if (this.drift && this.race.running) this.onDrift(this.drift.step(STEP, this.sim.car, this.race.progress, this.sim.canDrift, this.sim.railImpact));
+        this.contest?.step(this.sim.car);
         if (online && this.race.running) {
           this.stepItems(online);
           if (this.bots) this.stepBots(online, this.bots, now);
@@ -777,6 +859,7 @@ export class Game {
         dt,
       );
       const { pose } = this.rig;
+      if (this.contest && this.drift) this.drawContest(this.contest, this.drift, eye, dt);
       if (online) {
         this.opponents.update(now, eye, dt);
         this.updateOnline(online, controls, dt);
@@ -788,7 +871,7 @@ export class Game {
       this.world.update(dt, sim.clock);
       this.view.focusLight(pose.x, pose.y, pose.z);
       this.view.aimHeadlight(pose.x, pose.y, pose.z, pose.heading);
-      this.hud.update(race, car, forward, gear, shownRpm, pose);
+      this.hud.update(race, car, forward, gear, shownRpm, pose, this.drift);
     }
     this.audio.update(shownRpm, controls.throttle, sliding, Math.hypot(forward, right), car.nitroActive, running);
     const showMirror = this.screen === 'racing' || this.screen === 'paused';
@@ -806,8 +889,24 @@ export class Game {
     this.camera.snap({ ...this.sim.car, y: this.sim.projection.height });
   }
 
+  private onDrift(e: DriftEvent | null): void {
+    if (!e || e.points < MIN_SHOWN_DRIFT) return;
+    if (e.type === 'lost') return this.hud.notice(`Drift lost: ${formatPoints(e.points)}`, 'slower', 1600);
+    this.hud.notice(`Drift +${formatPoints(e.points)}`, 'faster', 1600);
+    this.audio.beep(880, 0.15);
+  }
+
+  private finishDriftLap(drift: DriftScore, lap: number): void {
+    const { score, isBest } = drift.finishLap();
+    this.hud.notice(`${isBest ? 'New best score' : `Lap ${lap}`}: ${formatPoints(score)}`, isBest ? 'faster' : '', 4500);
+    if (isBest) saveBestDrift(this.path.config.id, score);
+    if (this.contest && lap >= this.contest.laps) this.finishContest(this.contest, drift);
+  }
+
   private onStunt(e: StuntEvent): void {
     const { car, projection } = this.sim;
+    // The message about the fall says enough
+    if (e === 'sharks' || e === 'lava' || e === 'fall') this.drift?.drop();
     if (e === 'boost') {
       this.audio.beep(330, 0.18);
       this.audio.beep(660, 0.25, 0.06);
@@ -830,6 +929,12 @@ export class Game {
   private onRaceEvent(e: RaceEvent): void {
     const { online } = this;
     if (online?.finished) return;
+    if (this.drift && e.type === 'split') return;
+    if (this.drift && e.type === 'lap') {
+      this.audio.beep(660, 0.15);
+      this.audio.beep(990, 0.3, 0.12);
+      return this.finishDriftLap(this.drift, e.lap);
+    }
     this.hud.event(e);
     if (e.type === 'count') this.audio.beep(440);
     else if (e.type === 'go') this.audio.beep(880, 0.5);

@@ -18,6 +18,12 @@ export interface BotSkill {
     /** Steers around oil and mines. */
     avoidsTraps: boolean;
   };
+  drift: {
+    /** Share of the corners it slides through. */
+    chance: number;
+    /** Sideways acceleration it plans corners with. Higher is faster, but closer to the rails. */
+    pace: number;
+  };
   soccer: {
     /** Seconds between two looks at the ball. */
     reaction: number;
@@ -34,14 +40,17 @@ export interface BotSkill {
 export const botSkills: Record<BotLevel, BotSkill> = {
   easy: {
     race: { cornering: 0.55, topSpeed: 0.76, nitroFrom: 2, itemDelay: [4, 9], avoidsTraps: false },
+    drift: { chance: 0.45, pace: 10 },
     soccer: { reaction: 0.6, topSpeed: 0.55, aimError: 0.6, brakes: false, nitro: false, jumps: false },
   },
   normal: {
     race: { cornering: 0.68, topSpeed: 0.91, nitroFrom: 0.9, itemDelay: [2, 5], avoidsTraps: true },
+    drift: { chance: 0.75, pace: 12 },
     soccer: { reaction: 0.25, topSpeed: 0.8, aimError: 0.2, brakes: false, nitro: true, jumps: true },
   },
   hard: {
     race: { cornering: 0.82, topSpeed: 1, nitroFrom: 0.35, itemDelay: [0.5, 2], avoidsTraps: true },
+    drift: { chance: 1, pace: 13 },
     soccer: { reaction: 0, topSpeed: 1, aimError: 0, brakes: true, nitro: true, jumps: true },
   },
 };

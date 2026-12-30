@@ -24,7 +24,7 @@ export const gridPlace = (slot: number): GridPlace => ({ behind: 8 + slot * 5, r
 export type StuntEvent = 'boost' | 'jump' | 'land' | 'sharks' | 'lava' | 'bomb' | 'fall';
 
 /** A flying car keeps its speed and cannot steer. */
-const inAir = (cfg: CarConfig): CarConfig => ({ ...cfg, grip: 0, handbrakeGrip: 0, stunGripFactor: 0, rollingDrag: 0, stunDecel: 0, maxSlipAngle: Math.PI, empDecel: 0 });
+const inAir = (cfg: CarConfig): CarConfig => ({ ...cfg, grip: 0, handbrakeGrip: 0, stunGripFactor: 0, rollingDrag: 0, stunDecel: 0, maxSlipAngle: Math.PI, empDecel: 0, slide: null });
 
 export type PitStatus = 'none' | 'tooFast' | 'repairing';
 
@@ -38,6 +38,8 @@ export class CarSimulation {
   clock = 0;
   /** Seconds left under water, or on the ground after falling off the loop. */
   sunkFor = 0;
+  /** Speed of the last step's impact with a rail. Cars do not count. */
+  railImpact = 0;
   onStunt: (event: StuntEvent) => void = () => {};
   /** Dropping from the loop. The car is then where the simulation says, not on the loop's road. */
   private falling = false;
@@ -45,9 +47,12 @@ export class CarSimulation {
   private safeFor = 0;
   private currentDamage = noDamage();
   private handling: CarConfig;
+  /** Loops need the normal grip, also in drift mode. */
+  private loopHandling: CarConfig;
 
-  constructor(readonly path: TrackPath, grid: GridPlace = SOLO_GRID) {
-    this.handling = this.currentHandling();
+  constructor(readonly path: TrackPath, grid: GridPlace = SOLO_GRID, private readonly base: CarConfig = carConfig) {
+    this.handling = this.currentHandling(base);
+    this.loopHandling = this.currentHandling(carConfig);
     const start = path.at(-Math.round(grid.behind / path.spacing));
     const x = start.x + start.rx * grid.right;
     const z = start.z + start.rz * grid.right;
@@ -62,13 +67,14 @@ export class CarSimulation {
 
   set damage(damage: Damage) {
     this.currentDamage = damage;
-    this.handling = this.currentHandling();
+    this.handling = this.currentHandling(this.base);
+    this.loopHandling = this.currentHandling(carConfig);
   }
 
   /** Handling for this road surface and the damage taken so far. */
-  private currentHandling(): CarConfig {
+  private currentHandling(base: CarConfig): CarConfig {
     const { cornering, grip } = this.path.config.surface;
-    const surface = { ...carConfig, maxLateralAccel: carConfig.maxLateralAccel * cornering, grip: carConfig.grip * grip };
+    const surface = { ...base, maxLateralAccel: base.maxLateralAccel * cornering, grip: base.grip * grip };
     return damagedConfig(surface, this.currentDamage);
   }
 
@@ -76,6 +82,7 @@ export class CarSimulation {
   step(controls: Controls, others: readonly CarState[] = []): number {
     const { roadHalfWidth } = this.path.config;
     this.clock += STEP;
+    this.railImpact = 0;
     if (this.sunkFor > 0) return this.sink();
     const loop = !this.car.air && this.path.inLoop(this.projection.distance) ? this.path.loop : null;
     if (loop) this.rideLoop(loop);
@@ -85,7 +92,7 @@ export class CarSimulation {
     const inside = this.car.ghost > 0 && others.some((o) => Math.hypot(o.x - this.car.x, o.z - this.car.z) < 4.5);
     if (inside) this.car.ghost = Math.max(this.car.ghost, 2 * STEP);
     if (this.car.air) stepCar(this.car, noControls(), inAir(this.handling), false, STEP);
-    else stepCar(this.car, controls, this.handling, this.offRoad, STEP);
+    else stepCar(this.car, controls, loop ? this.loopHandling : this.handling, this.offRoad, STEP);
     if (loop && !this.car.air) {
       // The way round is longer than the piece of the lap below it
       const { tx, tz } = this.projection;
@@ -100,6 +107,7 @@ export class CarSimulation {
     const angle = this.trackAngle();
     const wall = this.falling ? Infinity : this.path.barrierAt(this.projection.distance);
     const impact = collideWithBarriers(this.car, this.projection, wall - this.sideReach());
+    this.railImpact = impact;
     if (impact > 0 && this.car.shield === 0) {
       const side = Math.sign(this.projection.lateral);
       const damage = addImpact(this.damage, impact, -Math.sin(angle) * side, Math.cos(angle) * side);
@@ -110,6 +118,11 @@ export class CarSimulation {
     this.pitStatus = this.checkPit();
     if (this.pitStatus === 'repairing') this.damage = repair(this.damage, damageConfig.repairRate * STEP);
     return Math.max(impact, bump);
+  }
+
+  /** False off the road, in the air, on the loop and after falling. */
+  get canDrift(): boolean {
+    return !this.offRoad && !this.car.air && this.sunkFor === 0 && !this.path.inLoop(this.projection.distance);
   }
 
   /** The car as other players should predict it: on the loop it gets around the lap more slowly than it drives. */

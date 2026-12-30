@@ -34,6 +34,7 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
 .standings { top: 178px; left: 24px; min-width: 196px; padding: 8px 0; list-style: none; font-size: 17px; }
 .standings li { display: flex; align-items: center; gap: 9px; padding: 3px 18px; }
 .standings li.me { background: var(--ink); color: var(--cream); }
+.standings b { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; }
 .standings i { width: 12px; height: 12px; border-radius: 2px; outline: 1px solid rgb(0 0 0 / 0.35); }
 
 .damage { left: 24px; bottom: 24px; padding: 10px; }
@@ -93,6 +94,14 @@ html, body { height: 100%; overflow: hidden; background: #f3cfa6; color: var(--i
   font-size: 22px; font-weight: 700; color: var(--ink); background: #f3c03c; border-radius: 6px;
 }
 .warning:empty { display: none; }
+
+.chain {
+  position: absolute; top: calc(var(--mirror-width) / 3.6 + 100px); left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: 12px; padding: 6px 18px 14px;
+  color: var(--cream); background: var(--ink); border-radius: 6px; overflow: hidden; font-variant-numeric: tabular-nums;
+}
+.chain b { font-size: 42px; line-height: 1.1; }
+.chain span { font-size: 28px; font-weight: 700; color: #ffc93c; }
+.chain i { position: absolute; inset: auto 0 0; height: 7px; background: var(--orange); transform-origin: left; }
 
 .pit {
   position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 10px 20px;
@@ -287,8 +296,8 @@ kbd { display: inline-block; padding: 1px 7px; margin-right: 3px; font: inherit;
   .tracks small { display: none; }
 }
 
-:is([data-screen='title'], [data-screen='lobby'], [data-screen='garage']) :is(.times, .standings, .map, .damage, .items, .dash, .pit, .warning, .message, .count, .replay, .score) { display: none; }
-[data-mode='solo'] .standings, [data-mode='solo'] [data-id='leaveRace'], [data-mode='online'] :is([data-id='restart'], [data-id='toMenu']) { display: none !important; }
+:is([data-screen='title'], [data-screen='lobby'], [data-screen='garage']) :is(.times, .standings, .map, .damage, .items, .dash, .pit, .warning, .message, .count, .replay, .score, .chain) { display: none; }
+[data-mode='solo']:not([data-contest]) .standings, [data-mode='solo'] [data-id='leaveRace'], [data-mode='online'] :is([data-id='restart'], [data-id='toMenu']) { display: none !important; }
 #hud:not([data-mode='online'][data-host='true']) [data-id='endRace'] { display: none !important; }
 /* Hidden but still laid out, because its size is measured. */
 :is([data-screen='title'], [data-screen='lobby'], [data-screen='garage']) .mirror { visibility: hidden; }
@@ -305,7 +314,7 @@ kbd { display: inline-block; padding: 1px 7px; margin-right: 3px; font: inherit;
 .replay b { display: block; font-size: 32px; }
 .replay kbd { margin-left: 6px; }
 #hud:has(.replay:not([hidden])) :is(.dash, .message) { display: none; }
-[data-game='arena'] :is(.times, .standings, .map, .damage, .items, .pit, .warning, .mirror),
+[data-game='arena'] :is(.times, .standings, .map, .damage, .items, .pit, .warning, .mirror, .chain),
 #hud:not([data-game='arena']) .score { display: none; }
 
 @media (prefers-reduced-motion: reduce) { .count.visible { animation: none; } }

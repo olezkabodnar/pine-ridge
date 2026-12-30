@@ -1,3 +1,14 @@
+export interface SlideConfig {
+  /** A slide past this angle goes on for as long as the throttle is held... */
+  holdAngle: number;
+  /** ...above this speed. */
+  minSpeed: number;
+  /** Extra turning while sliding. */
+  yawBoost: number;
+  /** Share of the speed that sliding would cost, but which the car keeps. */
+  speedKept: number;
+}
+
 /** Handling values. Units are metres, seconds and radians. */
 export const carConfig = {
   topSpeed: 62,
@@ -25,6 +36,8 @@ export const carConfig = {
   handbrakeDecel: 5,
   /** Sliding past this angle is damped hard, which prevents spins. */
   maxSlipAngle: 0.42,
+  /** Lets the throttle hold a slide without the handbrake. Only used in drift mode; see drift.ts. */
+  slide: null as SlideConfig | null,
 
   /** While spinning after being hit by an item. */
   stunGripFactor: 0.25,

@@ -17,7 +17,7 @@ const MAX_SIDE = 5.6;
 export class RacingDriver {
   /** Offset from the centre line it likes, so bots do not all drive in one line. */
   private readonly habit: number;
-  private side: number;
+  protected side: number;
   private stuckFor = 0;
   private reverseFor = 0;
   private lostFor = 0;
@@ -25,7 +25,7 @@ export class RacingDriver {
   private waitingWith: string = '';
   private boxes: { distance: number; side: number }[] | null = null;
 
-  constructor(private readonly skill: BotSkill['race'], private readonly random: () => number) {
+  constructor(protected readonly skill: BotSkill['race'], protected readonly random: () => number) {
     this.habit = (random() - 0.5) * 6;
     this.side = this.habit;
   }
@@ -57,6 +57,11 @@ export class RacingDriver {
     const nitro = straight && (car.nitroActive ? car.nitro > 0.05 : car.nitro > skill.nitroFrom);
     // Faster than it likes to go, for example after a boost pad, it only rolls
     return { throttle: speed < Math.min(limit, cruise) || nitro ? 1 : 0, brake: speed > limit + 1.5 && !nitro ? 1 : 0, steer, handbrake: false, nitro };
+  }
+
+  /** Backing away from a rail. */
+  protected get isReversing(): boolean {
+    return this.reverseFor > 0;
   }
 
   /** Returns the slot to use now, or null. */

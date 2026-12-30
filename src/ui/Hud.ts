@@ -1,5 +1,6 @@
 import type { CarState } from '../physics/carPhysics';
 import { ZONES, type Damage } from '../physics/damage';
+import type { DriftScore } from '../race/DriftScore';
 import type { RaceEvent, TimeTrial } from '../race/TimeTrial';
 import type { PitStatus } from '../race/Simulation';
 import type { MatchInfo } from '../arena/Match';
@@ -8,7 +9,7 @@ import type { TrackPath } from '../tracks/TrackPath';
 import { carConfig } from '../config/car';
 import type { GraphicsPreset } from '../config/graphics';
 import type { HeldItem } from '../config/items';
-import { escapeHtml, formatDelta, formatTime } from './format';
+import { escapeHtml, formatDelta, formatPoints, formatTime } from './format';
 import { GraphicsPicker } from './GraphicsPicker';
 import { Chat, type ShownLine } from './Chat';
 import { ITEM_ICONS, ITEM_NAMES } from './itemIcons';
@@ -19,14 +20,18 @@ export interface StandingRow {
   name: string;
   color: string;
   me: boolean;
+  /** Only in drift mode, where they decide the order. */
+  points?: number;
 }
+
+const showPoints = (points: number | null) => (points === null ? '–' : formatPoints(points));
 
 const RPM_LIGHTS = 14;
 /** Keys for the item slots, in slot order. */
 const ITEM_KEYS = ['E', 'Q'];
 
 const template = `
-  <section class="panel times" aria-label="Lap times">
+  <section class="panel times" data-id="times" aria-label="Lap times">
     <div class="lap">Lap <b data-id="lap">1</b></div>
     <div class="current" data-id="current"></div>
     <dl>
@@ -61,6 +66,7 @@ const template = `
   <section class="replay" data-id="replay" hidden><b>Replay</b><span data-id="replayText"></span><span data-id="replaySkip"><kbd>Space</kbd> skip</span></section>
   <div class="message" data-id="message" role="status"></div>
   <div class="warning" data-id="warning" role="alert"></div>
+  <div class="chain" data-id="chain" hidden><b data-id="chainPoints"></b><span data-id="chainTimes"></span><i data-id="chainHold"></i></div>
   <div class="pit" data-id="pit" role="status"></div>
   <div class="count" data-id="count"></div>
   <div class="chat-toast" data-id="chatToast" role="status"></div>
@@ -174,6 +180,11 @@ export class Hud {
     this.root.dataset.host = String(isHost);
   }
 
+  /** Shows the standings, although nobody else is online. */
+  setContest(on: boolean): void {
+    this.root.toggleAttribute('data-contest', on);
+  }
+
   /** Number of laps in the race, or null for unlimited. */
   setLaps(laps: number | null): void {
     this.laps = laps;
@@ -205,6 +216,11 @@ export class Hud {
         const name = document.createElement('span');
         name.textContent = row.name;
         item.append(`${i + 1}`, swatch, name);
+        if (row.points !== undefined) {
+          const points = document.createElement('b');
+          points.textContent = formatPoints(row.points);
+          item.append(points);
+        }
         item.classList.toggle('me', row.me);
         return item;
       }),
@@ -215,13 +231,27 @@ export class Hud {
     this.el.best.textContent = formatTime(best);
   }
 
-  update(race: TimeTrial, car: CarState, speed: number, gear: number, rpm: number, position: { x: number; z: number }): void {
+  /** With `drift`, the panel shows points instead of times. */
+  update(race: TimeTrial, car: CarState, speed: number, gear: number, rpm: number, position: { x: number; z: number }, drift: DriftScore | null): void {
     this.el.lap.textContent = this.laps ? `${Math.min(race.lap, this.laps)} / ${this.laps}` : String(race.lap);
-    this.el.current.textContent = formatTime(race.lapTime);
-    this.el.last.textContent = formatTime(race.lastLap);
+    this.el.current.textContent = drift ? formatPoints(drift.lapScore) : formatTime(race.lapTime);
+    this.el.last.textContent = drift ? showPoints(drift.lastLap) : formatTime(race.lastLap);
+    if (drift) this.el.best.textContent = showPoints(drift.best);
+    this.el.times.setAttribute('aria-label', drift ? 'Drift score' : 'Lap times');
+    this.updateChain(drift);
     this.updateDash(speed, gear, rpm, car);
     this.marker.setAttribute('cx', String(-position.x));
     this.marker.setAttribute('cy', String(-position.z));
+  }
+
+  /** The drift that is not banked yet. The bar shows the time left to go on with it. */
+  private updateChain(drift: DriftScore | null): void {
+    const points = drift?.chain ?? 0;
+    this.el.chain.hidden = points === 0;
+    if (!drift || points === 0) return;
+    this.el.chainPoints.textContent = formatPoints(points);
+    this.el.chainTimes.textContent = `×${drift.multiplier}`;
+    this.el.chainHold.style.transform = `scaleX(${drift.hold})`;
   }
 
   updateDash(speed: number, gear: number, rpm: number, car: CarState): void {
